@@ -105,9 +105,29 @@ def yolo_labels(boxes, window):
     )
 
 
-def prepare():
-    root = DATA / "tiles"
-    planned = [row for row in rows() if row["split"] in {"train", "internal_val"}]
+def device_plan(expanded=False):
+    plan = [row for row in rows() if row["split"] in {"train", "internal_val"}]
+    if not expanded:
+        return plan, BOXES, NAMES
+    from .device_expansion import EXPANDED_BOXES, EXPANDED_NAMES, EXTRA_PAGES
+
+    digest = "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d"
+    extras = [{
+        "drawing_id": f"p{page:03}", "source": COMPILATION,
+        "document_group": "textbook_compilation", "drawing_family": family,
+        "page": str(page), "image_xref": str(xref), "sha256": digest,
+        "permission": "user_provided_local_demo", "split": split,
+        "annotation": "agent_visual_review_development_only",
+    } for page, (xref, family, split) in EXTRA_PAGES.items()]
+    plan += extras
+    return plan, EXPANDED_BOXES, EXPANDED_NAMES
+
+
+def prepare(expanded=False):
+    workspace = DATA / "expanded_devices" if expanded else DATA
+    workspace.mkdir(parents=True, exist_ok=True)
+    root = workspace / "tiles"
+    planned, annotations, names = device_plan(expanded)
     sources = {row["source"] for row in planned}
     if sources != {COMPILATION}:
         raise ValueError("Baseline accepts only the frozen compilation")
@@ -116,17 +136,19 @@ def prepare():
     for row in planned:
         if row["sha256"] != digest or row["permission"] != "user_provided_local_demo":
             raise ValueError("Training input differs from the frozen manifest")
-    with pymupdf.open(COMPILATION) as pdf, (DATA / "tiles.jsonl").open("w", encoding="utf-8") as index:
+    if expanded:
+        (workspace / "plan.json").write_text(json.dumps(planned, ensure_ascii=False, indent=2), encoding="utf-8")
+    with pymupdf.open(COMPILATION) as pdf, (workspace / "tiles.jsonl").open("w", encoding="utf-8") as index:
         for row in planned:
             page, xref = int(row["page"]), int(row["image_xref"])
             split, name = row["split"], row["drawing_id"]
             image, affine = embedded(pdf, page, xref)
             h, w = image.shape[:2]
-            boxes = BOXES[page]
+            boxes = annotations[page]
             if any(not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h)
                    for _, x0, y0, x1, y1 in boxes):
                 raise ValueError(f"Out-of-bounds annotation on P{page}")
-            originals = DATA / "original_labels"
+            originals = workspace / "original_labels"
             originals.mkdir(exist_ok=True)
             (originals / f"{name}.txt").write_text(yolo_labels(boxes, (0, 0, w, h)), encoding="utf-8")
             images = root / "images" / split
@@ -145,12 +167,12 @@ def prepare():
                                         "original_to_pdf_pt": affine}) + "\n")
                 count += 1
             summary[name] = {"split": split, "native_size": [w, h], "tiles": count,
-                             "original_boxes": Counter(NAMES[box[0]] for box in boxes)}
-    (DATA / "data.yaml").write_text(yaml.safe_dump({
+                             "original_boxes": Counter(names[box[0]] for box in boxes)}
+    (workspace / "data.yaml").write_text(yaml.safe_dump({
         "path": root.resolve().as_posix(), "train": "images/train", "val": "images/internal_val",
-        "names": dict(enumerate(NAMES)),
+        "names": dict(enumerate(names)),
     }, sort_keys=False), encoding="utf-8")
-    (DATA / "dataset_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    (workspace / "dataset_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary))
 
 
@@ -159,7 +181,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("freeze", "prepare"))
-    if parser.parse_args().action == "freeze":
+    parser.add_argument("--expanded", action="store_true")
+    args = parser.parse_args()
+    if args.action == "freeze":
         freeze_sources()
     else:
-        prepare()
+        prepare(args.expanded)

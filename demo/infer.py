@@ -13,7 +13,8 @@ import ultralytics
 from torchvision.ops import batched_nms, box_iou
 from ultralytics import YOLO
 
-from .dataset import embedded, rows, save_png, sha256, windows
+from .dataset import device_plan, embedded, rows, save_png, sha256, windows
+from .device_expansion import EXPANDED_NAMES
 from .geometry import ink_mask, topology
 from .labels import NAMES
 from .render import draw_overlays, render_page
@@ -31,7 +32,8 @@ def runtime_versions():
 
 def detection(image, weights, conf):
     model = YOLO(weights)
-    if list(model.names.values()) != NAMES:
+    names = list(model.names.values())
+    if names not in (NAMES, EXPANDED_NAMES):
         raise ValueError(f"Unexpected model classes: {model.names}")
     h, w = image.shape[:2]
     tiles = list(windows(w, h))
@@ -53,7 +55,7 @@ def detection(image, weights, conf):
     if not boxes:
         return [], [], tiles
     kept = batched_nms(torch.tensor(boxes), torch.tensor(scores), torch.tensor(classes), 0.45)
-    devices = [{"id": f"d{i+1}", "class_id": classes[k], "class": NAMES[classes[k]],
+    devices = [{"id": f"d{i+1}", "class_id": classes[k], "class": names[classes[k]],
                 "bbox_px": [round(v, 3) for v in boxes[k]], "confidence": round(scores[k], 5)}
                for i, k in enumerate(kept.tolist())]
     ious = box_iou(torch.tensor([d["bbox_px"] for d in devices]),
@@ -74,8 +76,7 @@ def test_row():
 def infer(args):
     vector = None
     if args.drawing:
-        draw, = [row for row in rows() if row["drawing_id"] == args.drawing
-                 and row["split"] in {"train", "internal_val"}]
+        draw, = [row for row in device_plan(expanded=True)[0] if row["drawing_id"] == args.drawing]
         source = Path(draw["source"])
         page_number = int(draw["page"])
         source_hash = sha256(source)

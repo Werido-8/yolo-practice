@@ -88,4 +88,12 @@ $pdf = (Get-ChildItem -LiteralPath DOCS -Filter '*YOLO训练用.pdf').FullName
 
 冻结配置保留实现与权重哈希以及运行参数，最终产物写入 `outputs/test_plant_actual_01/`。最终目录由程序以独占方式创建，防止重复运行覆盖已锁定结果。缺少独立人工金标时，最终演示只作定性观察。
 
-实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)。训练记录包含输入与划分、参数、评价范围、误差观察和复现入口。[01 设备检测](training/01-device-yolo11n.md) · [02 导线分割](training/02-wire-segmentation.md) · [03 局部线路关系](training/03-line-relations.md)
+## 试跑扩展版权重
+
+五类设备模型增加了发电机（GEN）和接地开关（ES）。扩展导线模型可在栅格掩膜中识别更多走线形态，拓扑仍按轴向线段构建。两份权重均可单独指定。
+
+```powershell
+.venv/Scripts/python.exe -m demo.infer development --drawing p059 --weights runs/device_expansion/weights/best.pt --wire-weights runs/wire_expansion/best.pt --output outputs/repro_expansion_p059
+```
+
+实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)。训练记录包含输入与划分、参数、评价范围、误差观察和复现入口。[01 设备检测](training/01-device-yolo11n.md) · [02 导线分割](training/02-wire-segmentation.md) · [03 局部线路关系](training/03-line-relations.md) · [04 导线场景扩展](training/04-wire-scenarios.md) · [05 设备类别扩展](training/05-device-expansion.md)

@@ -9,6 +9,7 @@ data/data.yaml
 data/dataset_summary.json
 data/tiles.jsonl
 data/original_labels/
+data/expanded_devices/
 data/test_run_lock.json
 data/tiles/
 runs/

@@ -6,7 +6,7 @@ import pymupdf
 
 from .dataset import save_png
 
-COLORS = [(55, 80, 207), (178, 105, 12), (120, 53, 132)]
+COLORS = [(55, 80, 207), (178, 105, 12), (120, 53, 132), (46, 126, 26), (30, 105, 182)]
 NETS = [(40, 131, 25), (197, 110, 22), (143, 56, 144), (42, 119, 190),
         (116, 117, 19), (42, 57, 175)]
 
@@ -102,7 +102,7 @@ def draw_overlays(path, image, result):
                 cv2.circle(panel, point, 4*thickness, (0, 139, 235), thickness, cv2.LINE_AA)
             else:
                 cv2.circle(panel, point, 2*thickness, (42, 155, 40), -1, cv2.LINE_AA)
-    tags = ["CB", "DS", "TR"]
+    tags = ["CB", "DS", "TR", "GEN", "ES"]
     label_regions = []
     for device in result["devices"]:
         x0, y0, x1, y1 = point_px(device["bbox_px"])

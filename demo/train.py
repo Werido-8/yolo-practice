@@ -18,11 +18,13 @@ def main():
     parser.add_argument("--epochs", type=int, default=24)
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--name", default="baseline")
+    parser.add_argument("--expanded", action="store_true")
     args = parser.parse_args()
     run = Path("runs") / args.name
     run.mkdir(parents=True, exist_ok=False)
-    weights = Path("weights/yolo11n.pt")
-    options = dict(data=str(Path("data/data.yaml").resolve()), epochs=args.epochs,
+    dataset = Path("data/expanded_devices" if args.expanded else "data")
+    weights = Path("runs/baseline/weights/best.pt" if args.expanded else "weights/yolo11n.pt")
+    options = dict(data=str((dataset / "data.yaml").resolve()), epochs=args.epochs,
                    imgsz=512, batch=4, workers=0, device="cpu", seed=42,
                    project=str(run.parent.resolve()), name=run.name, exist_ok=True,
                    patience=8, optimizer="AdamW", lr0=0.001, mosaic=0, mixup=0,
@@ -34,8 +36,11 @@ def main():
           f"cuda={torch.cuda.is_available()} torch_threads={torch.get_num_threads()}", flush=True)
     provenance = {"status": "started", "pretrained": str(weights),
                   "pretrained_sha256": sha256(weights), "manifest_sha256": sha256("data/manifest.csv"),
-                  "tile_index_sha256": sha256("data/tiles.jsonl"), "threads": args.threads,
+                  "tile_index_sha256": sha256(dataset / "tiles.jsonl"), "threads": args.threads,
                   "options": options, "validation_role": "same_source_internal_only"}
+    if args.expanded:
+        provenance.update(dataset_plan_sha256=sha256(dataset / "plan.json"),
+                          annotations_sha256=sha256("demo/device_expansion.py"))
     record = run / "provenance.json"
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     started = perf_counter()
