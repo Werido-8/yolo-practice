@@ -1,6 +1,93 @@
-class_id,zh_name,en_name,standard,physical_pages,symbol_ids,legend_pages,bbox,ambiguity
-0,断路器,circuit_breaker,GB/T 4728.7-2022,P29（功能参照P7）,S00287；S00219（功能）,P1/P10,包住刀臂和叉形触点；排除外部引线及文字,只标可辨认的教材外形；功能符号单独出现不标
-1,隔离开关,disconnector,GB/T 4728.7-2022,P30（功能参照P8）,S00288；S00220（功能）,P1/P11,包住刀臂和短横触点；排除外部引线及文字,排除接地开关；P31 S00290 为负荷隔离开关未另建类别
-2,变压器,transformer,GB/T 4728.6-2022,P23–P24,S00841/S00842/S00844,P1/P6/P8,包住全部绕组及轮廓内组别符号；排除外部引线及文字,只标可辨认的电力变压器；互感器不入类
-3,发电机,generator,GB/T 4728.6-2022,P14/P19,S00819（电机通用）；S00832（相关形式）,P1/P8,包住发电机圆或椭圆轮廓及内字符；排除外部引线和设备编号,以图例和发电端语境区分普通电机；不判定相数
-4,接地开关,earthing_switch,GB/T 4728.7-2022,P71（相关条目）,S01848（组合式隔离接地开关）,P1/P15,包住开关触点和所属接地符号；排除上游外部引线及虚线框,仅直观可辨的开关接地符号；单独接地标记不入类
+class_id,class_name,standard,physical_page,symbol_id,name,variant,train,deferred_reason,source_kind,figure,crop
+0,circuit_breaker,GB/T 4728.7-2022,29,S00287,断路器,完整断路器；教材使用叉形触点和刀臂,yes,,standard_pdf,,
+0,circuit_breaker,GB/T 4728.7-2022,7,S00219,断路器功能,仅断路器功能限定符号,no,无独立设备轮廓,reference,,
+1,disconnector,GB/T 4728.7-2022,30,S00288,隔离器,单刀与短横触点；常用隔离器,yes,,standard_pdf,,
+1,disconnector,GB/T 4728.7-2022,30,S00289,双位隔离器,双位且有中间断开位置,no,本轮无双位真实实例,standard_pdf,,
+1,disconnector,GB/T 4728.7-2022,32,S00292,隔离器,组合接触器与隔离功能,no,本轮无可确认同形实例,standard_pdf,,
+1,disconnector,GB/T 4728.7-2022,8,S00220,隔离器功能,仅隔离器功能限定符号,no,无独立设备轮廓,reference,,
+2,transformer,DL/T 5028.3-2015,111,6.2.3-01,双绕组变压器,圆形,yes,,user_figure,36,362 105 419 197
+2,transformer,DL/T 5028.3-2015,111,6.2.3-02,双绕组变压器,线圈,yes,,user_figure,36,359 211 425 294
+2,transformer,DL/T 5028.3-2015,111,6.2.3-03,双绕组变压器,线圈带极性点,yes,,user_figure,36,353 315 433 398
+2,transformer,DL/T 5028.3-2015,112,6.2.3-04,三绕组变压器,圆形,yes,,user_figure,37,341 84 408 165
+2,transformer,DL/T 5028.3-2015,112,6.2.3-05,三绕组变压器,线圈,yes,,user_figure,37,317 184 430 254
+2,transformer,DL/T 5028.3-2015,112,6.2.3-06,自耦变压器,圆形,yes,,user_figure,37,349 269 396 338
+2,transformer,DL/T 5028.3-2015,112,6.2.3-07,自耦变压器,线圈,yes,,user_figure,37,340 348 408 408
+2,transformer,DL/T 5028.3-2015,112,6.2.3-08,绕组间有屏蔽的双绕组单相变压器,圆形,yes,,user_figure,37,321 434 427 564
+2,transformer,DL/T 5028.3-2015,112,6.2.3-09,绕组间有屏蔽的双绕组单相变压器,线圈,yes,,user_figure,37,339 582 429 693
+2,transformer,DL/T 5028.3-2015,112,6.2.3-10,有中心点抽头的变压器,圆形,yes,,user_figure,37,326 716 455 916
+2,transformer,DL/T 5028.3-2015,112,6.2.3-11,有中心点抽头的变压器,线圈,yes,,user_figure,37,332 944 429 1064
+2,transformer,DL/T 5028.3-2015,113,6.2.3-12,耦合可变的变压器,圆形,yes,,user_figure,38,341 97 455 251
+2,transformer,DL/T 5028.3-2015,113,6.2.3-13,耦合可变的变压器,线圈,yes,,user_figure,38,347 279 444 398
+2,transformer,DL/T 5028.3-2015,113,6.2.3-14,星形－三角形连接的三相变压器,圆形,yes,,user_figure,38,360 420 418 547
+2,transformer,DL/T 5028.3-2015,113,6.2.3-15,星形－三角形连接的三相变压器,线圈,yes,,user_figure,38,346 563 431 683
+2,transformer,DL/T 5028.3-2015,113,6.2.3-16,三相变压器（低压侧中性点引出）,圆形,yes,,user_figure,38,371 692 429 821
+2,transformer,DL/T 5028.3-2015,113,6.2.3-17,三相变压器（低压侧中性点引出）,线圈,yes,,user_figure,38,350 857 466 1077
+2,transformer,DL/T 5028.3-2015,114,6.2.3-18,单相变压器组组成的三相变压器,圆形,yes,,user_figure,35,336 109 410 232
+2,transformer,DL/T 5028.3-2015,114,6.2.3-19,单相变压器组组成的三相变压器,线圈,yes,,user_figure,35,302 280 445 381
+2,transformer,DL/T 5028.3-2015,114,6.2.3-20,具有有载分接头开关的三相变压器,圆形,yes,,user_figure,35,322 421 426 566
+2,transformer,DL/T 5028.3-2015,114,6.2.3-21,具有有载分接头开关的三相变压器,线圈,yes,,user_figure,35,321 595 425 719
+2,transformer,DL/T 5028.3-2015,114,6.2.3-22,三相变压器（星形－曲折形）,圆形,yes,,user_figure,35,345 745 403 888
+2,transformer,DL/T 5028.3-2015,114,6.2.3-23,三相变压器（星形－曲折形）,线圈,yes,,user_figure,35,317 922 434 1058
+2,transformer,GB/T 4728.6-2022,23,S00841,"双绕组变压器,一般符号",双绕组圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,23,S00842,"双绕组变压器,一般符号",双绕组线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,24,S00843,双绕组变压器(带瞬时电压极性指示),线圈带极性点,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,24,S00844,"三绕组变压器,一般符号",三绕组圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,25,S00845,"三绕组变压器,一般符号",三绕组线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,25,S00846,"自耦变压器,一般符号",自耦圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,26,S00847,"自耦变压器,一般符号",自耦线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,28,S00852,绕组间有屏蔽的双绕组变压器,双绕组带屏蔽，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,28,S00853,绕组间有屏蔽的双绕组变压器,双绕组带屏蔽，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,29,S00854,一个绕组上有中间抽头的变压器,一个绕组有中间抽头，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,29,S00855,一个绕组上有中间抽头的变压器,一个绕组有中间抽头，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,30,S00856,可调压变压器,可调耦合，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,30,S00857,可调压变压器,可调耦合，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,31,S00858,星形-三角形连接的三相变压器,星形－三角形，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,32,S00859,星形-三角形连接的三相变压器,星形－三角形，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,32,S00860,具有4个抽头的星形-星形连接的三相变压器,星形－星形带抽头，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,33,S00861,具有4个抽头的星形-星形连接的三相变压器,星形－星形带抽头，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,33,S00862,"单相变压器组成的三相变压器,星形-三角形连接",单相组构成三相，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,34,S00863,"单相变压器组成的三相变压器,星形-三角形连接",单相组构成三相，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,34,S00864,具有分接开关的三相变压器,有载分接开关，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,35,S00865,具有分接开关的三相变压器,有载分接开关，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,36,S00866,中性点引出的星形-曲折形连接的三相变压器,星形－曲折形中性点引出，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,36,S00867,中性点引出的星形-曲折形连接的三相变压器,星形－曲折形中性点引出，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,37,S00868,"三相变压器,星形-星形-三角形连接",三绕组接线，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,37,S00869,"三相变压器,星形-星形-三角形连接",三绕组接线，线圈,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,39,S00872,"三相自耦变压器,星形连接",三相星接自耦，圆形,yes,,standard_pdf,,
+2,transformer,GB/T 4728.6-2022,39,S00873,"三相自耦变压器,星形连接",三相星接自耦，线圈,yes,,standard_pdf,,
+2,transformer,教材汇总 PDF,1,TEXTBOOK-P001-TR-SPLIT,分裂绕组变压器,教材分裂绕组圆形画法；类别仍为变压器,yes,,textbook_clip,,442 169 489 228
+3,generator,GB/T 4728.6-2022,14,S00819,"电机,一般符号",电机通用图形，内部标记决定功能,no,同一圆形可表示发电机或电动机,standard_pdf,,
+3,generator,GB/T 4728.6-2022,18,S00831,三相永磁同步发电机,三相永磁同步发电机,yes,,standard_pdf,,
+3,generator,GB/T 4728.6-2022,19,S00833,中性点引出的星形连接的三相同步发电机,三相同步发电机，星形中性点引出,yes,,standard_pdf,,
+3,generator,GB/T 4728.6-2022,20,S00834,每相绕组两端都引出的三相同步发电机,三相同步发电机，分相绕组两端引出,no,分相详细电路画法，缺少对应真实单线图,standard_pdf,,
+3,generator,教材汇总 PDF,1,TEXTBOOK-P001-G,发电机,教材内置 G 和交流波形,yes,,textbook_clip,,178 183 220 229
+3,generator,教材汇总 PDF,1,TEXTBOOK-P001-G-AC,发电机,教材交流波形画法,yes,,textbook_clip,,261 184 302 229
+4,earthing_switch,GB/T 4728.7-2022,71,S01848,组合式隔离接地开关,组合式隔离接地开关，引用接地 S00200 与隔离器 S00288,no,组合轮廓与独立接地开关标签边界不同,standard_pdf,,
+4,earthing_switch,教材汇总 PDF,15,TEXTBOOK-P015-QE,独立接地开关,开路刀臂及同一器件所属接地符号,yes,,textbook_clip,,116 304 173 450
+5,surge_arrester,GB/T 4728.7-2022,63,S00373,避雷器;电涌保护器,标准避雷器／电涌保护器,yes,,standard_pdf,,
+5,surge_arrester,教材汇总 PDF,16,TEXTBOOK-P016-F,避雷器,教材矩形内箭头及接地端,yes,,textbook_clip,,499 351 545 482
+6,fuse,GB/T 4728.7-2022,59,S00362,熔断器一般符号,熔断器一般符号；窄矩形并有贯通线,yes,,standard_pdf,,
+6,fuse,GB/T 4728.7-2022,59,S00363,熔断器,熔断器；完整图形,yes,,standard_pdf,,
+6,fuse,GB/T 4728.7-2022,59,S00364,熔断器;撞击式熔断器,撞击式；带撞击限定特征,no,本轮仅有普通贯通式熔断器真实实例,standard_pdf,,
+6,fuse,GB/T 4728.7-2022,62,S00369,熔断器式隔离器,隔离器与熔断器的组合,no,与独立熔断器定义不同,standard_pdf,,
+6,fuse,GB/T 4728.7-2022,62,S00370,熔断器式隔离开关;熔断器式负荷隔离开关,熔断器式负荷隔离开关,no,与独立熔断器定义不同,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,27,S00850,"电流互感器,一般符号",普通一次穿心式；一次线穿过一个互感器轮廓,yes,,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,27,S00851,"电流互感器,一般符号",普通电流互感器的第二形式,no,缺少对应真实画法且易与线圈混淆,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,43,S00880,"具有两个铁心,每个铁心有一个二次绕组的电流互感器",两个铁心各有一个二次绕组，圆形,yes,,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,43,S00881,"具有两个铁心,每个铁心有一个二次绕组的电流互感器",两个铁心各有一个二次绕组，线圈,no,缺少对应真实画法,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,44,S00882,在一个铁心上具有两个二次绕组的电流互感器,一个铁心有两个二次绕组，圆形,yes,,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,44,S00883,在一个铁心上具有两个二次绕组的电流互感器,一个铁心有两个二次绕组，线圈,no,缺少对应真实画法,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,59,S01841,套管式电流互感器,套管式电流互感器，形式 1,no,套管式真实例不足,standard_pdf,,
+7,current_transformer,GB/T 4728.6-2022,60,S01842,套管式电流互感器,套管式电流互感器，形式 2,no,套管式真实例不足,standard_pdf,,
+8,load_switch,GB/T 4728.7-2022,31,S00290,隔离开关;负荷隔离开关,普通负荷隔离开关,no,仅图例可确认，真实单线图未确认且小开口与隔离开关相近,standard_pdf,,
+8,load_switch,GB/T 4728.7-2022,31,S00291,带自动释放功能的负荷隔离开关,自动释放型,no,仅图例可确认，真实单线图未确认且小开口与隔离开关相近,standard_pdf,,
+9,motor,GB/T 4728.6-2022,19,S00832,单相同步电动机,中文标题作发电机，英文 motor、功能 M、图中 MS，按电动机记录,no,仅一张可确认的真实图族；须依赖 M／MS 标记,standard_pdf,,
+9,motor,GB/T 4728.6-2022,20,S00836,三相鼠笼式感应电动机,三相鼠笼式,no,仅一张可确认的真实图族；须依赖 M／MS 标记,standard_pdf,,
+9,motor,GB/T 4728.6-2022,22,S00839,三相星形连接的感应电动机,三相星形感应电动机,no,仅一张可确认的真实图族；须依赖 M／MS 标记,standard_pdf,,
+10,voltage_transformer,GB/T 4728.6-2022,42,S00878,电压互感器,电压互感器，形式 1,no,圈形与电力变压器重复；缺少可见 TV、图例或接线语境时不可可靠区分,standard_pdf,,
+10,voltage_transformer,GB/T 4728.6-2022,42,S00879,电压互感器,电压互感器，形式 2,no,圈形与电力变压器重复；缺少可见 TV、图例或接线语境时不可可靠区分,standard_pdf,,
+10,voltage_transformer,GB/T 4728.6-2022,58,S01839,套管式电压互感器,套管式电压互感器，形式 1,no,圈形与电力变压器重复；缺少可见 TV、图例或接线语境时不可可靠区分,standard_pdf,,
+10,voltage_transformer,GB/T 4728.6-2022,59,S01840,套管式电压互感器,套管式电压互感器，形式 2,no,圈形与电力变压器重复；缺少可见 TV、图例或接线语境时不可可靠区分,standard_pdf,,
+11,reactor,GB/T 4728.6-2022,26,S00848,"电抗器,一般符号",电抗器，形式 1,no,可确认的真实电抗器集中于同一张 P29 图；P66 等值电抗不计设备,standard_pdf,,
+11,reactor,GB/T 4728.6-2022,27,S00849,"电抗器,一般符号",电抗器，形式 2,no,可确认的真实电抗器集中于同一张 P29 图；P66 等值电抗不计设备,standard_pdf,,
+12,capacitor,GB/T 4728.4（待核）,,UNVERIFIED-CAPACITOR,电容器,本任务所给两份 GB/T 正文无通用设备条目,no,缺少已核准标准条目及足够可确认真实实例,reference,,
