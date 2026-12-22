@@ -62,7 +62,9 @@
 | 33 | P33 | 0 | 单母线分段，新增母图标注 |
 | 34 | P32 | 0 | 单母线，保留已有母图；P22 的低清图例同族 |
 
-P62 与 P63 的哈希距离为 6，版式相似。目视核对显示 P62 为 600 MW 图 5-6，母线为 10/3 kV；P63 为 1000 MW 图 5-7，母线及绕组接线不同。P62 与 P25/P26 按 600 MW 机组保守同组并排除训练。P57/P59 沿用原评估角色。P65 作为额外教材开发页，增加一组有明确贯通线的熔断器。
+P62 与 P63 的哈希距离为 6，版式相似。目视核对显示 P62 为 600 MW 图 5-6，母线为 10/3 kV；P63 为 1000 MW 图 5-7，母线及绕组接线不同。P62 与 P25/P26 按 600 MW 机组保守同组并排除训练。P59 与训练页 P24、P60 同属 `thermal_300mw` 图族。P59 和 P60 均包含 300 MW 机组的 6 kV 1A/1B 厂用接线，分别保留为内部选权页与训练页。P57 仍是同源内部选权页。两张内部选权页均排除在训练页之外，其合并结果只能作为同源开发证据。P65 作为额外教材开发页，增加一组有明确贯通线的熔断器。
+
+感知哈希用于筛查同图，机组和绘图风格仍需借助图面标注、接线和来源判断。用户图 25 对 P60 的距离为 6/64，用户图 20 对教材 P1 为 14/64，两组归并依据均包含人工版面核对。现有数据不含可自动复验这两组版面判断的标注。
 
 ## 原图实例统计
 
@@ -88,7 +90,9 @@ P62 与 P63 的哈希距离为 6，版式相似。目视核对显示 P62 为 600
 
 - `runs/standard_symbols/manifest.json` 的 `symbols` 记录物理页、编号、原始文件 SHA-256、局部裁区、产物 SHA-256 和 `train`。`image` 相对于该清单的目录。`runs/standard_symbols/synthetic_manifest.json` 已筛选出 `train=true` 的裁剪，可直接传给 `demo.synthetic_scenes --manifest`。
 - `data/original_labels/gbt_core/manifest.json` 的 `drawings` 已包含既有训练母图及本轮补标，每页可作为唯一训练版本。`image` 和 `labels` 相对于该清单的目录，标签为按原图大小归一化的 YOLO 框。`counts` 含暂缓候选，`labels` 仅含 ID 0–7。`review.json` 保存原生像素补标和审阅计划。
-- `data/original_labels/gbt_core/source_groups.csv` 记录图 20–34 与 PDF 母图、保护页及图族；`dedup.json` 保留逐图哈希和对照距离。
+- `data/original_labels/gbt_core/source_groups.csv` 记录图 20–34 与 PDF 母图、保护页及图族。P59 标为 `internal_val_shared_family`，P57 标为 `internal_val`。`dedup.json` 保留逐图哈希和对照距离。
+
+下表记录 R5 训练时使用的原始摘要。图族订正只更新本地审阅与来源元数据，重建后验证 18 张图的像素产物和 YOLO 标签摘要逐一相同。训练时的原始清单和分组留存于 `runs/core_classes_review/original_source_metadata/`。
 
 | 资料 | SHA-256 |
 | --- | --- |

@@ -15,7 +15,7 @@ import pymupdf
 import yaml
 
 from .catalog import load_catalog, training_names
-from .catalog_real import PROTECTED, ROOT, image_view, perceptual_hash, validate_boxes
+from .catalog_real import ROOT, image_view, perceptual_hash, source_groups, validate_boxes
 from .dataset import COMPILATION, embedded, fit_labels, save_png, sha256, windows, yolo_labels
 from .device_classes import DEVICE_CLASS_NAMES, TEXTBOOK_SHA256
 from .eval_core_classes import REFERENCE, frozen_pages, write_json
@@ -51,13 +51,11 @@ def reviewed_drawings(root):
     if sha256(groups_path) != manifest["source_groups_sha256"] or sha256(review_path) != manifest["review_sha256"]:
         raise ValueError("Review files differ from the real drawing manifest")
     with groups_path.open(encoding="utf-8", newline="") as file:
-        groups = list(csv.DictReader(file))
-    protected = {int(row["page"]): row["family"] for row in groups
-                 if row["disposition"] == "exclude_protected"}
-    train_groups = {int(row["page"]): row["family"] for row in groups if row["disposition"] == "train_native"}
+        groups, excluded, excluded_families = source_groups(row for row in csv.DictReader(file) if not row["figure"])
+    train_groups = {page: row["family"] for page, row in groups.items() if row["disposition"] == "train_native"}
     pages = [row["page"] for row in manifest["drawings"]]
-    if (not PROTECTED <= protected.keys() or len(pages) != len(set(pages)) or set(pages) != train_groups.keys()
-            or set(pages) & protected.keys() or set(train_groups.values()) & set(protected.values())):
+    if (len(pages) != len(set(pages)) or set(pages) != train_groups.keys()
+            or set(pages) & excluded or set(train_groups.values()) & excluded_families):
         raise ValueError("Training drawings overlap protected pages or families, or disagree with the reviewed groups")
     if sha256(COMPILATION) != TEXTBOOK_SHA256:
         raise ValueError("Textbook source differs from the frozen compilation")
@@ -69,7 +67,7 @@ def reviewed_drawings(root):
     review = json.loads(review_path.read_text(encoding="utf-8"))
     drawings, distances = [], {}
     with pymupdf.open(COMPILATION) as pdf:
-        for page in protected.keys() - views.keys():
+        for page in excluded - views.keys():
             views[page] = image_view(pdf, page, review["review_xrefs"].get(str(page)))
         protected_hashes = {page: int(perceptual_hash(gray), 16) for page, gray in sorted(views.items())}
         for row in manifest["drawings"]:

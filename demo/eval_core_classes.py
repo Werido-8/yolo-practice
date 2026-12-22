@@ -12,6 +12,7 @@ import pymupdf
 import torch
 from torchvision.ops import box_iou
 
+from .catalog_real import INTERNAL_VALIDATION_GROUPS
 from .dataset import COMPILATION, device_class_plan, embedded, sha256
 from .device_classes import DEVICE_CLASS_NAMES, TEXTBOOK_SHA256, load_holdout
 from .device_expansion import EXPANDED_NAMES
@@ -23,6 +24,11 @@ REFERENCE = Path("runs/core_classes_review/frozen_pages.json")
 CONFIDENCE = 0.25
 MATCH_IOU = 0.5
 INTERNAL_PAGES = {57: 705, 59: 723}
+INTERNAL_VALIDATION_CONTEXT = {
+    "purpose": "same_source_checkpoint_selection_and_development",
+    "independent_drawing_family_evidence": False,
+    "by_case": {f"p{page:03}": group for page, group in INTERNAL_VALIDATION_GROUPS.items()},
+}
 WEIGHTS = {
     "five_class": (EXPANDED_WEIGHTS, EXPANDED_NAMES,
                    "954ed5e133550dc5a334f74c72861993ea671dad8a74e3a989b3502869ef79c6"),
@@ -204,6 +210,7 @@ def main():
         "weights_sha256": {version: digest for version, (_, _, digest) in weights.items()},
         "confusion_matrix_labels": [*names, "background"],
         "confusion_matrix_axes": ["reference", "predicted"],
+        "internal_validation_context": INTERNAL_VALIDATION_CONTEXT,
         "splits": splits,
     }
     if args.standard_check:

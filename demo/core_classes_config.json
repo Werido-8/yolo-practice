@@ -29,17 +29,20 @@
     {
       "id": 5,
       "name": "surge_arrester",
-      "tag": "SA"
+      "tag": "SA",
+      "status": "unlearned"
     },
     {
       "id": 6,
       "name": "fuse",
-      "tag": "FU"
+      "tag": "FU",
+      "status": "unlearned"
     },
     {
       "id": 7,
       "name": "current_transformer",
-      "tag": "CT"
+      "tag": "CT",
+      "status": "unlearned"
     }
   ],
   "status": "experimental_opt_in",

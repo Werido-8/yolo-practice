@@ -18,6 +18,32 @@ from .device_classes import DEVICE_CLASS_BOXES, EXCLUDED_PAGES, TEXTBOOK_SHA256
 
 ROOT = Path("data/original_labels/gbt_core")
 PROTECTED = EXCLUDED_PAGES | {57, 59}
+INTERNAL_VALIDATION_GROUPS = {
+    57: {"family": "auxiliary_supply", "disposition": "internal_val",
+         "review": "同源教材内部选权，未认定图族独立"},
+    59: {"family": "thermal_300mw", "disposition": "internal_val_shared_family",
+         "review": "与训练页 P24/P60 同属 300 MW 机组，P59/P60 同为 6 kV 1A/1B 厂用接线"},
+}
+
+
+def source_groups(rows):
+    """Keep validation pages out of training and distinguish page and family exclusions."""
+    groups = {}
+    for row in rows:
+        page = int(row["page"])
+        if page in groups:
+            raise ValueError("Source groups contain duplicate page assignments")
+        internal = INTERNAL_VALIDATION_GROUPS.get(page)
+        if internal:
+            if row["disposition"] not in {internal["disposition"], "exclude_protected"}:
+                raise ValueError(f"P{page} must be assigned to internal validation")
+            row = {**row, **internal}
+        groups[page] = row
+    family_exclusions = {page: row["family"] for page, row in groups.items()
+                         if row["disposition"] == "exclude_protected"}
+    if not EXCLUDED_PAGES <= family_exclusions.keys() or not INTERNAL_VALIDATION_GROUPS.keys() <= groups.keys():
+        raise ValueError("Source groups must register each evaluation or companion page")
+    return groups, family_exclusions.keys() | INTERNAL_VALIDATION_GROUPS.keys(), set(family_exclusions.values())
 
 
 def perceptual_hash(gray):
@@ -95,14 +121,7 @@ def prepare(review_path, catalog, compilation, figure_dir, output):
     entries = load_catalog(catalog)
     names = training_names(entries)
     all_classes = {entry.class_id: entry.class_name for entry in entries}
-    groups = {group["page"]: group for group in plan["groups"]}
-    if len(groups) != len(plan["groups"]):
-        raise ValueError("Source groups contain duplicate page assignments")
-    protected = {page: group["family"] for page, group in groups.items()
-                 if group["disposition"] == "exclude_protected"}
-    if not PROTECTED <= protected.keys():
-        raise ValueError("Source groups must register each frozen or companion page")
-    protected_groups = set(protected.values())
+    groups, excluded, excluded_families = source_groups(plan["groups"])
 
     with pymupdf.open(compilation) as pdf:
         audited, hashes = audit_figures(pdf, plan["figures"], plan["review_xrefs"], figure_dir)
@@ -110,7 +129,7 @@ def prepare(review_path, catalog, compilation, figure_dir, output):
         pending = []
         for row in plan["drawings"]:
             page, xref = row["page"], row["xref"]
-            if page in seen or page in protected or row["family"] in protected_groups:
+            if page in seen or page in excluded or row["family"] in excluded_families:
                 raise ValueError(f"Duplicate or protected source drawing P{page}")
             group = groups.get(page)
             if group is None or group["disposition"] != "train_native" or group["family"] != row["family"]:
@@ -139,7 +158,7 @@ def prepare(review_path, catalog, compilation, figure_dir, output):
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(audited)
-        writer.writerows(plan["groups"])
+        writer.writerows(groups.values())
 
     audit = {"source_sha256": source_digest, "reference_phashes": hashes, "figures": audited}
     (output / "dedup.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False) + "\n",

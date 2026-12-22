@@ -1,15 +1,37 @@
 import argparse
+import json
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
+from demo.catalog_real import source_groups
 from demo.device_classes import DEVICE_CLASS_NAMES
 from demo.eval_core_classes import CONFIDENCE, WEIGHTS, compare, score_page
-from demo.infer import CORE_CLASSES_PROFILE, DEFAULT_WEIGHTS, inference_options
+from demo.infer import CORE_CLASSES_PROFILE, DEFAULT_WEIGHTS, inference_options, suppress_unlearned_classes
 
 
 class CoreClassesEvaluationTest(unittest.TestCase):
+    def test_shared_family_validation_remains_excluded_by_page(self):
+        original = [{"page": page, "family": family, "disposition": "exclude_protected"}
+                    for page, family in ((25, "thermal_600mw"), (26, "thermal_600mw"),
+                                         (57, "auxiliary_200mw_frozen"), (59, "auxiliary_200mw_frozen"))]
+        groups, excluded, families = source_groups(original)
+        self.assertEqual(groups[59]["family"], "thermal_300mw")
+        self.assertEqual(groups[59]["disposition"], "internal_val_shared_family")
+        self.assertEqual(excluded, {25, 26, 57, 59})
+        self.assertEqual(families, {"thermal_600mw"})
+        with self.assertRaisesRegex(ValueError, "P59 must be assigned to internal validation"):
+            source_groups([*original[:-1], {**original[-1], "disposition": "train_native"}])
+
+    def test_core_profile_suppresses_unlearned_devices_and_their_conflicts(self):
+        classes = json.loads(CORE_CLASSES_PROFILE.read_text(encoding="utf-8"))["classes"]
+        devices = [{"id": f"d{i}", "class_id": i} for i in range(len(classes))]
+        stable = {"device_ids": ["d0", "d2"]}
+        suppressed = {"device_ids": ["d0", "d7"]}
+        self.assertEqual(suppress_unlearned_classes(devices, [stable, suppressed], classes),
+                         (devices[:5], [stable], [5, 6, 7]))
+
     def test_inference_core_profile_is_explicit_and_exclusive(self):
         parser = argparse.ArgumentParser()
         inference_options(parser, experimental=True)

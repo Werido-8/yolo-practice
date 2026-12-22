@@ -87,6 +87,16 @@ def detection(image, weights, conf, expected_names=None):
     return devices, conflicts, tiles
 
 
+def suppress_unlearned_classes(devices, conflicts, classes):
+    suppressed = {item["id"] for item in classes if item.get("status") == "unlearned"}
+    if not suppressed:
+        return devices, conflicts, []
+    excluded = {device["id"] for device in devices if device["class_id"] in suppressed}
+    return ([device for device in devices if device["id"] not in excluded],
+            [conflict for conflict in conflicts if excluded.isdisjoint(conflict["device_ids"])],
+            sorted(suppressed))
+
+
 def inference_overlays(output, image, result, classes):
     extra = [device for device in result["devices"] if device["class_id"] >= len(EXPANDED_NAMES)]
     if not extra:
@@ -181,6 +191,9 @@ def infer(args):
     class_names = [item["name"] for item in classes] if classes is not None else None
     weights_hash = sha256(weights)
     devices, conflicts, tiles = detection(image, weights, args.conf, class_names)
+    suppressed = []
+    if classes is not None:
+        devices, conflicts, suppressed = suppress_unlearned_classes(devices, conflicts, classes)
     wire_weights = getattr(args, "wire_weights", None)
     probability = None
     if wire_weights is not None and vector is None:
@@ -211,6 +224,8 @@ def infer(args):
         result["inference"]["device_profile"] = {
             "path": device_profile.as_posix(), "sha256": sha256(device_profile), "classes": classes,
         }
+        if suppressed:
+            result["inference"]["device_profile"]["suppressed_class_ids"] = suppressed
     if slanted:
         result["inference"]["slanted"] = {"enabled": True,
                                            "path_evidence": "vector" if angled_vectors is not None else "ink"}
