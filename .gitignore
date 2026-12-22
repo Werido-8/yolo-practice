@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pt
+*.pdf
+/DOCS/
+/weights/
+data/manifest.csv
+data/data.yaml
+data/dataset_summary.json
+data/tiles.jsonl
+data/original_labels/
+data/test_run_lock.json
+data/tiles/
+runs/
+outputs/

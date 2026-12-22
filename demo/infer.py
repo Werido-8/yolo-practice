@@ -1,0 +1,211 @@
+import argparse
+import json
+import os
+import platform
+from pathlib import Path
+
+os.environ.setdefault("YOLO_CONFIG_DIR", str(Path(".venv/ultralytics").resolve()))
+
+import cv2
+import pymupdf
+import torch
+import ultralytics
+from torchvision.ops import batched_nms, box_iou
+from ultralytics import YOLO
+
+from .dataset import embedded, rows, sha256, windows
+from .geometry import topology
+from .labels import NAMES
+from .render import draw_overlays, render_page
+
+DEFAULT_WEIGHTS = Path("runs/baseline/weights/best.pt")
+TEST_LOCK = Path("data/test_run_lock.json")
+TEST_OUTPUT = Path("outputs/test_plant_actual_01")
+
+
+def runtime_versions():
+    return {"python": platform.python_version(), "torch": torch.__version__,
+            "ultralytics": ultralytics.__version__, "opencv": cv2.__version__,
+            "pymupdf": pymupdf.__version__}
+
+
+def detection(image, weights, conf):
+    model = YOLO(weights)
+    if list(model.names.values()) != NAMES:
+        raise ValueError(f"Unexpected model classes: {model.names}")
+    h, w = image.shape[:2]
+    tiles = list(windows(w, h))
+    patches = [image[y0:y1, x0:x1] for x0, y0, x1, y1 in tiles]
+    results = model.predict(patches, stream=True, imgsz=512, conf=conf, iou=0.5,
+                            device="cpu", batch=4, verbose=False)
+    boxes, scores, classes = [], [], []
+    for patch, (x0, y0, x1, y1) in zip(results, tiles, strict=True):
+        for bounds, score, class_id in zip(patch.boxes.xyxy.tolist(),
+                                          patch.boxes.conf.tolist(), patch.boxes.cls.tolist()):
+            a, b, c, d = bounds
+            cx, cy = (a+c)/2+x0, (b+d)/2+y0
+            if ((x0 > 0 and cx < x0+24) or (y0 > 0 and cy < y0+24)
+                    or (x1 < w and cx > x1-24) or (y1 < h and cy > y1-24)):
+                continue
+            boxes.append([a+x0, b+y0, c+x0, d+y0])
+            scores.append(score)
+            classes.append(int(class_id))
+    if not boxes:
+        return [], [], tiles
+    kept = batched_nms(torch.tensor(boxes), torch.tensor(scores), torch.tensor(classes), 0.45)
+    devices = [{"id": f"d{i+1}", "class_id": classes[k], "class": NAMES[classes[k]],
+                "bbox_px": [round(v, 3) for v in boxes[k]], "confidence": round(scores[k], 5)}
+               for i, k in enumerate(kept.tolist())]
+    ious = box_iou(torch.tensor([d["bbox_px"] for d in devices]),
+                   torch.tensor([d["bbox_px"] for d in devices]))
+    conflicts = [
+        {"status": "uncertain", "reason": "overlapping_device_classes",
+         "device_ids": [d["id"], other["id"]]}
+        for i, d in enumerate(devices) for j, other in enumerate(devices[:i])
+        if d["class_id"] != other["class_id"] and ious[i, j] >= 0.5
+    ]
+    return devices, conflicts, tiles
+
+
+def test_row():
+    return next(row for row in rows() if row["drawing_id"] == "external_test")
+
+
+def infer(args):
+    vector = None
+    if args.drawing:
+        draw, = [row for row in rows() if row["drawing_id"] == args.drawing
+                 and row["split"] in {"train", "internal_val"}]
+        source = Path(draw["source"])
+        page_number = int(draw["page"])
+        source_hash = sha256(source)
+        if source_hash != draw["sha256"]:
+            raise ValueError("The development PDF hash differs from the manifest")
+        with pymupdf.open(source) as doc:
+            image, affine = embedded(doc, page_number, int(draw["image_xref"]))
+            page_total = len(doc)
+        metadata = {"format": "native_embedded_image", "original_to_pdf_pt": affine,
+                    "pdf_coordinate_space": "PyMuPDF unrotated page, top-left origin",
+                    "image_xref": int(draw["image_xref"])}
+        role = draw["split"]
+    else:
+        source = args.pdf
+        page_number = args.page
+        source_hash = sha256(source)
+        role = "final_test" if args.final else "development_pdf"
+        if not args.final and source_hash == test_row()["sha256"]:
+            raise ValueError("The confirmed final test PDF is sealed")
+        if page_number < 1:
+            raise ValueError("Physical page numbers start at 1")
+        with pymupdf.open(source) as doc:
+            page_total = len(doc)
+            image, vector, metadata = render_page(doc[page_number-1], args.dpi, args.clip, args.line_mode)
+    torch.set_num_threads(6)
+    height, width = image.shape[:2]
+    weights_hash = sha256(args.weights)
+    devices, conflicts, tiles = detection(image, args.weights, args.conf)
+    result = topology(image, devices, vector)
+    result["conflicts"].extend(conflicts)
+    result.update(schema_version=1, source={
+        "path": source.as_posix(), "sha256": source_hash, "page": page_number, "page_count": page_total,
+        "width_px": width, "height_px": height, "drawing_id": args.drawing or source.stem,
+        "dataset_role": role, **metadata,
+    }, inference={
+        "weights": args.weights.as_posix(), "weights_sha256": weights_hash,
+        "confidence_threshold": args.conf, "tile_windows_px": tiles,
+        "line_method": "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal",
+        "runtime": runtime_versions(),
+    })
+    result["scope"] = "static drawing connection candidates; equipment interiors are open in this graph"
+    transcript = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    args.output.mkdir(parents=True, exist_ok=args.final)
+    draw_overlays(args.output, image, result)
+    (args.output / "topology.json").write_text(transcript, encoding="utf-8")
+    counts = {key: len(result[key]) for key in
+              ("devices", "lines", "ports", "junctions", "nets", "connections", "conflicts")}
+    print(json.dumps({"role": role, "output": str(args.output), **counts}))
+
+
+def code_hashes():
+    return {path.as_posix(): sha256(path) for path in sorted(Path("demo").glob("*.py"))}
+
+
+def freeze_test(args):
+    frozen_source = test_row()
+    val = next(row for row in rows() if row["drawing_id"] == "external_val")
+    report = json.loads(args.validation_report.read_text(encoding="utf-8"))
+    actual_val_hash = report["source"]["sha256"]
+    development_groups = {row["document_group"] for row in rows() if row["split"] in {"train", "internal_val"}}
+    development_hashes = {row["sha256"] for row in rows() if row["split"] in {"train", "internal_val"}}
+    if (not val["sha256"] or not val["document_group"] or not val["drawing_family"]
+            or not val["permission"] or val["permission"] == "pending"
+            or val["document_group"] in development_groups | {frozen_source["document_group"]}
+            or actual_val_hash in development_hashes | {frozen_source["sha256"]}
+            or actual_val_hash != val["sha256"]
+            or report["inference"]["weights_sha256"] != sha256(args.weights)):
+        raise ValueError("Freeze requires a recorded separate validation family and matching run/weights")
+    if args.page < 1 or args.dpi < 72 or not 0 < args.conf < 1:
+        raise ValueError("Invalid final inference parameters")
+    if sha256(frozen_source["source"]) != frozen_source["sha256"]:
+        raise ValueError("The final test PDF hash differs from the confirmed source")
+    config = {"pdf": frozen_source["source"], "pdf_sha256": frozen_source["sha256"],
+              "weights": args.weights.as_posix(), "weights_sha256": sha256(args.weights),
+              "conf": args.conf, "dpi": args.dpi, "clip": args.clip, "page": args.page,
+              "line_mode": args.line_mode, "manifest_sha256": sha256("data/manifest.csv"),
+              "validation_report": args.validation_report.as_posix(),
+              "validation_report_sha256": sha256(args.validation_report),
+              "runtime": runtime_versions(), "code_sha256": code_hashes()}
+    with TEST_LOCK.open("x", encoding="utf-8") as file:
+        json.dump(config, file, ensure_ascii=False, indent=2)
+    print(f"Frozen final run settings: {TEST_LOCK}")
+
+
+def run_final():
+    config = json.loads(TEST_LOCK.read_text(encoding="utf-8"))
+    for key in ("pdf", "weights", "validation_report"):
+        if sha256(config[key]) != config[key + "_sha256"]:
+            raise ValueError(f"Frozen {key} changed")
+    if (sha256("data/manifest.csv") != config["manifest_sha256"]
+            or config["code_sha256"] != code_hashes() or config["runtime"] != runtime_versions()):
+        raise ValueError("The frozen manifest, implementation or runtime changed")
+    TEST_OUTPUT.mkdir(parents=True, exist_ok=False)
+    (TEST_OUTPUT / "run_lock.json").write_bytes(TEST_LOCK.read_bytes())
+    args = {key: config[key] for key in ("conf", "dpi", "clip", "page", "line_mode")}
+    infer(argparse.Namespace(**args, drawing=None, final=True, output=TEST_OUTPUT,
+                             pdf=Path(config["pdf"]), weights=Path(config["weights"])))
+
+
+def inference_options(parser):
+    parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
+    parser.add_argument("--conf", type=float, default=0.25)
+    parser.add_argument("--dpi", type=int, default=200)
+    parser.add_argument("--page", type=int, default=1)
+    parser.add_argument("--clip", type=float, nargs=4, metavar=("X0", "Y0", "X1", "Y1"))
+    parser.add_argument("--line-mode", choices=("auto", "raster", "vector"), default="auto")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    actions = parser.add_subparsers(dest="action", required=True)
+    development = actions.add_parser("development")
+    sources = development.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--drawing", help="Frozen development drawing ID from data/manifest.csv")
+    sources.add_argument("--pdf", type=Path)
+    development.add_argument("--output", type=Path, required=True)
+    inference_options(development)
+    freeze = actions.add_parser("freeze-test")
+    freeze.add_argument("--validation-report", type=Path, required=True)
+    inference_options(freeze)
+    actions.add_parser("final")
+    args = parser.parse_args()
+    if args.action == "development":
+        args.final = False
+        infer(args)
+    elif args.action == "freeze-test":
+        freeze_test(args)
+    else:
+        run_final()
+
+
+if __name__ == "__main__":
+    main()

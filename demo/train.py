@@ -1,0 +1,50 @@
+import argparse
+import json
+import os
+from pathlib import Path
+from time import perf_counter
+
+os.environ.setdefault("YOLO_CONFIG_DIR", str(Path(".venv/ultralytics").resolve()))
+
+import torch
+import ultralytics
+from ultralytics import YOLO
+
+from .dataset import sha256
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--epochs", type=int, default=24)
+    parser.add_argument("--threads", type=int, default=6)
+    parser.add_argument("--name", default="baseline")
+    args = parser.parse_args()
+    run = Path("runs") / args.name
+    run.mkdir(parents=True, exist_ok=False)
+    weights = Path("weights/yolo11n.pt")
+    options = dict(data=str(Path("data/data.yaml").resolve()), epochs=args.epochs,
+                   imgsz=512, batch=4, workers=0, device="cpu", seed=42,
+                   project=str(run.parent.resolve()), name=run.name, exist_ok=True,
+                   patience=8, optimizer="AdamW", lr0=0.001, mosaic=0, mixup=0,
+                   translate=0.08, scale=0.20, degrees=0, fliplr=0,
+                   hsv_h=0, hsv_s=0, hsv_v=0.15, plots=False,
+                   val=True, save=True, amp=False)
+    torch.set_num_threads(args.threads)
+    print(f"torch={torch.__version__} ultralytics={ultralytics.__version__} "
+          f"cuda={torch.cuda.is_available()} torch_threads={torch.get_num_threads()}", flush=True)
+    provenance = {"status": "started", "pretrained": str(weights),
+                  "pretrained_sha256": sha256(weights), "manifest_sha256": sha256("data/manifest.csv"),
+                  "tile_index_sha256": sha256("data/tiles.jsonl"), "threads": args.threads,
+                  "options": options, "validation_role": "same_source_internal_only"}
+    record = run / "provenance.json"
+    record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+    started = perf_counter()
+    YOLO(weights).train(**options)
+    best = run / "weights/best.pt"
+    provenance.update(status="completed", elapsed_seconds=round(perf_counter() - started, 2),
+                      best_sha256=sha256(best))
+    record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

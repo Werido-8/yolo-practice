@@ -1,0 +1,4 @@
+class_id,zh_name,en_name,standard,physical_pages,symbol_ids,legend_pages,bbox,ambiguity
+0,断路器,circuit_breaker,GB/T 4728.7-2022,P29（功能参照P7）,S00287；S00219（功能）,P1/P10,包住刀臂和叉形触点；排除外部引线及文字,只标可辨认的教材外形；功能符号单独出现不标
+1,隔离开关,disconnector,GB/T 4728.7-2022,P30（功能参照P8）,S00288；S00220（功能）,P1/P11,包住刀臂和短横触点；排除外部引线及文字,排除接地开关；P31 S00290 为负荷隔离开关未另建类别
+2,变压器,transformer,GB/T 4728.6-2022,P23–P24,S00841/S00842/S00844,P1/P6/P8,包住全部绕组及轮廓内组别符号；排除外部引线及文字,只标可辨认的电力变压器；互感器不入类
