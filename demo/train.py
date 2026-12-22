@@ -18,12 +18,24 @@ def main():
     parser.add_argument("--epochs", type=int, default=24)
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--name", default="baseline")
-    parser.add_argument("--expanded", action="store_true")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--expanded", action="store_true")
+    variants.add_argument("--device-classes", action="store_true")
     args = parser.parse_args()
     run = Path("runs") / args.name
-    run.mkdir(parents=True, exist_ok=False)
     dataset = Path("data/expanded_devices" if args.expanded else "data")
     weights = Path("runs/baseline/weights/best.pt" if args.expanded else "weights/yolo11n.pt")
+    if args.device_classes:
+        from .device_classes import DEVICE_CLASS_WORKSPACE, EXCLUDED_PAGES, load_holdout
+
+        _, holdout_digest = load_holdout()
+        dataset = DEVICE_CLASS_WORKSPACE
+        weights = Path("runs/device_expansion/weights/best.pt")
+        plan = json.loads((dataset / "plan.json").read_text(encoding="utf-8"))
+        tiles = [json.loads(line) for line in (dataset / "tiles.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        if any(int(row["page"]) in EXCLUDED_PAGES for row in [*plan, *tiles]):
+            raise ValueError("The prepared dataset includes the sealed drawing family")
     options = dict(data=str((dataset / "data.yaml").resolve()), epochs=args.epochs,
                    imgsz=512, batch=4, workers=0, device="cpu", seed=42,
                    project=str(run.parent.resolve()), name=run.name, exist_ok=True,
@@ -41,6 +53,11 @@ def main():
     if args.expanded:
         provenance.update(dataset_plan_sha256=sha256(dataset / "plan.json"),
                           annotations_sha256=sha256("demo/device_expansion.py"))
+    if args.device_classes:
+        provenance.update(dataset_plan_sha256=sha256(dataset / "plan.json"),
+                          annotations_sha256=sha256("demo/device_classes.py"),
+                          holdout_sha256=holdout_digest)
+    run.mkdir(parents=True, exist_ok=False)
     record = run / "provenance.json"
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     started = perf_counter()
