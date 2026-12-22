@@ -95,7 +95,10 @@ def draw_overlays(path, image, result):
             continue
         point = point_px(junction["xy_px"])
         for panel in (line_overlay, diagram):
-            if junction["status"] == "uncertain":
+            if junction["status"] == "disconnected":
+                cv2.drawMarker(panel, point, (40, 40, 180), cv2.MARKER_TILTED_CROSS,
+                               6*thickness, thickness, cv2.LINE_AA)
+            elif junction["status"] == "uncertain":
                 cv2.circle(panel, point, 4*thickness, (0, 139, 235), thickness, cv2.LINE_AA)
             else:
                 cv2.circle(panel, point, 2*thickness, (42, 155, 40), -1, cv2.LINE_AA)

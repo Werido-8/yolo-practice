@@ -110,7 +110,13 @@ def infer(args):
         from .wire_model import load_weights, predict_page
 
         probability = predict_page(load_weights(wire_weights), image)
-    result = topology(image, devices, vector, probability)
+    relation_weights = getattr(args, "relation_weights", None)
+    relation_model = None
+    if relation_weights is not None:
+        from .line_relations import load_relation_model
+
+        relation_model = load_relation_model(relation_weights)
+    result = topology(image, devices, vector, probability, relation_model)
     result["conflicts"].extend(conflicts)
     result.update(schema_version=1, source={
         "path": source.as_posix(), "sha256": source_hash, "page": page_number, "page_count": page_total,
@@ -123,6 +129,13 @@ def infer(args):
         "runtime": runtime_versions(),
     })
     result["scope"] = "static drawing connection candidates; equipment interiors are open in this graph"
+    if relation_weights is not None:
+        from .line_relations import THRESHOLD
+
+        result["inference"]["line_relations"] = {
+            "weights": relation_weights.as_posix(), "weights_sha256": sha256(relation_weights),
+            "confidence_threshold": THRESHOLD,
+        }
     if wire_weights is not None:
         result["inference"]["wire_segmentation"] = {
             "applied_to_raster_strokes": probability is not None,
@@ -210,6 +223,8 @@ def main():
     development.add_argument("--output", type=Path, required=True)
     development.add_argument("--wire-weights", type=Path,
                              help="Optionally filter raster strokes with experimental WireNet weights")
+    development.add_argument("--relation-weights", type=Path,
+                             help="Enable experimental local line relations")
     inference_options(development)
     freeze = actions.add_parser("freeze-test")
     freeze.add_argument("--validation-report", type=Path, required=True)

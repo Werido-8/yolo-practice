@@ -88,4 +88,4 @@ $pdf = (Get-ChildItem -LiteralPath DOCS -Filter '*YOLO训练用.pdf').FullName
 
 冻结配置保留实现与权重哈希以及运行参数，最终产物写入 `outputs/test_plant_actual_01/`。最终目录由程序以独占方式创建，防止重复运行覆盖已锁定结果。缺少独立人工金标时，最终演示只作定性观察。
 
-实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)。训练记录包含输入与划分、参数、评价范围、误差观察和复现入口。[01 设备检测](training/01-device-yolo11n.md) · [02 导线分割](training/02-wire-segmentation.md)
+实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)。训练记录包含输入与划分、参数、评价范围、误差观察和复现入口。[01 设备检测](training/01-device-yolo11n.md) · [02 导线分割](training/02-wire-segmentation.md) · [03 局部线路关系](training/03-line-relations.md)

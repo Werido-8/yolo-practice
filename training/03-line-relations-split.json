@@ -1,0 +1,15 @@
+{
+  "seed": 491,
+  "epochs": 12,
+  "learning_rate": 0.003,
+  "batch_size": 16,
+  "match_radius_px": 2,
+  "textbook": {
+    "train": {"32": "single_bus", "44": "unit_connection"},
+    "same_source": {"57": "auxiliary_supply"}
+  },
+  "synthetic": {
+    "train": {"variant": "orthogonal_local", "first_seed": 2000, "count_per_kind": 20},
+    "held_out": {"variant": "compact_rotated", "first_seed": 9000, "count_per_kind": 6}
+  }
+}

@@ -186,7 +186,7 @@ def wire_support(line, probabilities):
     return float(np.mean(strand >= 0.50))
 
 
-def topology(image, devices, vector=None, wire_probability=None):
+def topology(image, devices, vector=None, wire_probability=None, relation_model=None):
     height, width = image.shape[:2]
     scale = max(1, round(min(width, height) / 750))
     ink = ink_mask(image)
@@ -202,7 +202,15 @@ def topology(image, devices, vector=None, wire_probability=None):
                      "wire_model_support": round(support[stroke.id], 4)}
                     for stroke in strokes if support[stroke.id] < 0.60]
         strokes = [stroke for stroke in strokes if support[stroke.id] >= 0.60]
-    joins = inspect_intersections(strokes, cv2.subtract(ink, blocked), blocked, 2*scale)
+    visible = cv2.subtract(ink, blocked)
+    joins = inspect_intersections(strokes, visible, blocked, 2*scale)
+    relations = None
+    if relation_model is not None:
+        from .line_relations import evaluate_relations
+
+        strokes, joins, relations = evaluate_relations(
+            strokes, joins, paths, visible, blocked, scale, relation_model, wire_probability
+        )
     ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale)
 
     parents = {stroke.id: stroke.id for stroke in strokes}
@@ -228,6 +236,8 @@ def topology(image, devices, vector=None, wire_probability=None):
         for line in group:
             by_line[line.id] = net
     for join in joins:
+        if join["status"] == "disconnected":
+            continue
         key = "junction_ids" if join["status"] == "candidate" else "uncertain_junction_ids"
         for line_id in join["line_ids"]:
             values = by_line[line_id][key]
@@ -249,8 +259,11 @@ def topology(image, devices, vector=None, wire_probability=None):
     ]
     result = {"devices": devices, "ports": ports, "lines": lines, "junctions": joins,
               "nets": nets, "connections": connections, "conflicts": conflicts}
+    if relations is not None:
+        result["line_relations"] = relations
     if wire_probability is not None:
         for line in lines:
-            line["wire_model_support"] = round(support[line["id"]], 4)
+            if line["id"] in support:
+                line["wire_model_support"] = round(support[line["id"]], 4)
         result["rejected_raster_strokes"] = rejected
     return result
