@@ -112,9 +112,10 @@ def attach_ports(devices, strokes, joins, blocked, limit):
     ports = []
     conflicts = []
     matches = defaultdict(list)
+    strokes_by_id = {line.id: line for line in strokes}
     junction_endpoints = {
         (line_id, i) for join in joins if join["status"] == "candidate"
-        for line_id in join["line_ids"] for i, xy in enumerate(strokes[int(line_id[1:])-1].ends)
+        for line_id in join["line_ids"] for i, xy in enumerate(strokes_by_id[line_id].ends)
         if max(abs(xy[k] - join["xy_px"][k]) for k in (0, 1)) <= limit
     }
     for line in strokes:
@@ -176,12 +177,31 @@ def attach_ports(devices, strokes, joins, blocked, limit):
     return ports, conflicts
 
 
-def topology(image, devices, vector=None):
+def wire_support(line, probabilities):
+    x0, y0, x1, y1 = line.xy
+    if line.axis == 0:
+        strand = probabilities[max(0, y0-1):y0+2, x0:x1+1].max(axis=0)
+    else:
+        strand = probabilities[y0:y1+1, max(0, x0-1):x0+2].max(axis=1)
+    return float(np.mean(strand >= 0.50))
+
+
+def topology(image, devices, vector=None, wire_probability=None):
     height, width = image.shape[:2]
     scale = max(1, round(min(width, height) / 750))
     ink = ink_mask(image)
     paths, blocked = cut_devices(vector if vector is not None else ink, devices, 2*scale)
     strokes = find_strokes(paths, 11*scale)
+    support = {}
+    rejected = []
+    if wire_probability is not None:
+        if vector is not None or wire_probability.shape != ink.shape:
+            raise ValueError("Wire segmentation can filter raster strokes in the same coordinates only")
+        support = {stroke.id: wire_support(stroke, wire_probability) for stroke in strokes}
+        rejected = [{"line_id": stroke.id, "points_px": stroke.ends,
+                     "wire_model_support": round(support[stroke.id], 4)}
+                    for stroke in strokes if support[stroke.id] < 0.60]
+        strokes = [stroke for stroke in strokes if support[stroke.id] >= 0.60]
     joins = inspect_intersections(strokes, cv2.subtract(ink, blocked), blocked, 2*scale)
     ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale)
 
@@ -227,5 +247,10 @@ def topology(image, devices, vector=None):
          and sum(j["kind"] == "t_junction" and s.id in j["line_ids"] for j in joins) >= 2}
         for s in strokes
     ]
-    return {"devices": devices, "ports": ports, "lines": lines, "junctions": joins,
-            "nets": nets, "connections": connections, "conflicts": conflicts}
+    result = {"devices": devices, "ports": ports, "lines": lines, "junctions": joins,
+              "nets": nets, "connections": connections, "conflicts": conflicts}
+    if wire_probability is not None:
+        for line in lines:
+            line["wire_model_support"] = round(support[line["id"]], 4)
+        result["rejected_raster_strokes"] = rejected
+    return result

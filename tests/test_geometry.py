@@ -72,6 +72,16 @@ class GeometryTest(unittest.TestCase):
         self.assertAlmostEqual(point.x, 90, delta=1)
         self.assertAlmostEqual(point.y, 60, delta=1)
 
+    def test_wire_model_can_only_filter_existing_strokes(self):
+        canvas = drawing(((10, 42), (140, 42)), ((10, 77), (140, 77)))
+        probabilities = np.zeros(canvas.shape[:2], dtype=np.float32)
+        probabilities[77, :] = 1
+        probabilities[120, :] = 1
+        data = topology(canvas, [], wire_probability=probabilities)
+        self.assertEqual(len(data["lines"]), 1)
+        self.assertEqual(data["lines"][0]["points_px"], ((10, 77), (140, 77)))
+        self.assertEqual(len(data["rejected_raster_strokes"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,8 +13,8 @@ import ultralytics
 from torchvision.ops import batched_nms, box_iou
 from ultralytics import YOLO
 
-from .dataset import embedded, rows, sha256, windows
-from .geometry import topology
+from .dataset import embedded, rows, save_png, sha256, windows
+from .geometry import ink_mask, topology
 from .labels import NAMES
 from .render import draw_overlays, render_page
 
@@ -104,7 +104,13 @@ def infer(args):
     height, width = image.shape[:2]
     weights_hash = sha256(args.weights)
     devices, conflicts, tiles = detection(image, args.weights, args.conf)
-    result = topology(image, devices, vector)
+    wire_weights = getattr(args, "wire_weights", None)
+    probability = None
+    if wire_weights is not None and vector is None:
+        from .wire_model import load_weights, predict_page
+
+        probability = predict_page(load_weights(wire_weights), image)
+    result = topology(image, devices, vector, probability)
     result["conflicts"].extend(conflicts)
     result.update(schema_version=1, source={
         "path": source.as_posix(), "sha256": source_hash, "page": page_number, "page_count": page_total,
@@ -117,9 +123,19 @@ def infer(args):
         "runtime": runtime_versions(),
     })
     result["scope"] = "static drawing connection candidates; equipment interiors are open in this graph"
+    if wire_weights is not None:
+        result["inference"]["wire_segmentation"] = {
+            "applied_to_raster_strokes": probability is not None,
+            "weights": wire_weights.as_posix(), "weights_sha256": sha256(wire_weights),
+            "probability_threshold": 0.50, "stroke_support_threshold": 0.60,
+        }
     transcript = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     args.output.mkdir(parents=True, exist_ok=args.final)
     draw_overlays(args.output, image, result)
+    if probability is not None:
+        save_png(args.output / "wire_probability.png", (probability * 255).astype("uint8"))
+        save_png(args.output / "wire_mask.png",
+                 ((probability >= 0.50) & (ink_mask(image) > 0)).astype("uint8") * 255)
     (args.output / "topology.json").write_text(transcript, encoding="utf-8")
     counts = {key: len(result[key]) for key in
               ("devices", "lines", "ports", "junctions", "nets", "connections", "conflicts")}
@@ -192,6 +208,8 @@ def main():
     sources.add_argument("--drawing", help="Frozen development drawing ID from data/manifest.csv")
     sources.add_argument("--pdf", type=Path)
     development.add_argument("--output", type=Path, required=True)
+    development.add_argument("--wire-weights", type=Path,
+                             help="Optionally filter raster strokes with experimental WireNet weights")
     inference_options(development)
     freeze = actions.add_parser("freeze-test")
     freeze.add_argument("--validation-report", type=Path, required=True)

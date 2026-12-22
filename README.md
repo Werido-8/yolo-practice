@@ -64,6 +64,17 @@ $pdf = (Get-ChildItem -LiteralPath DOCS -Filter '*YOLO训练用.pdf').FullName
 
 线路提取针对正交接线。斜线、弧形跨线、虚线、短线、歪斜扫描和文字干扰可能造成断开或误检。漏检设备也可能让符号笔画保留在线路结果中。未见明确圆点的四向交叉保留为疑义。四向圆点和母线依据图形证据生成候选，图纸中不同的可视约定仍需核对。输出仅表达静态接线候选，供人工逐条核对。
 
+## 训练和试跑导线分割
+
+导线模型学习可见的正交导线像素。使用教材 P32、P44、P47 的导线中心线标注与程序生成小图训练。P57 用于同源整图对照。端口、接点和线网关系使用几何规则生成。
+
+```powershell
+.venv/Scripts/python.exe -m demo.train_wires --name wire_repro --epochs 12
+.venv/Scripts/python.exe -m demo.infer development --drawing p057 --wire-weights runs/wire_baseline/best.pt --output outputs/repro_p057_wire
+```
+
+训练复现产物在 `runs/wire_repro/`，已运行的权重在 `runs/wire_baseline/best.pt`。若使用复现权重，将命令里的路径改为 `runs/wire_repro/best.pt`。有线段模型权重时，栅格分支先按原规则找线段，再筛除模型证据不足的线段。JSON 保留筛除的段及支持比例，并额外输出 `wire_probability.png` 和 `wire_mask.png`。省略 `--wire-weights` 可得到同一张图的几何基线。矢量优先分支继续使用 PDF 的可见路径。
+
 ## 独立验证与最终测试
 
 厂内图的文件名及 SHA-256 已写入清单。当前仅计算文件哈希，尚未读取 PDF 页面、渲染或推理。独立验证图到位后，在清单的 `external_val` 行记录图纸路径、图族、来源组、物理页、哈希和本地使用许可，核对独立来源和模板后，使用 `development --pdf` 得到验证报告。若独立人工标注者已提供正式测试金标，预测前另行记录其版本、摘要及评价范围，保持金标封存。
@@ -77,4 +88,4 @@ $pdf = (Get-ChildItem -LiteralPath DOCS -Filter '*YOLO训练用.pdf').FullName
 
 冻结配置保留实现与权重哈希以及运行参数，最终产物写入 `outputs/test_plant_actual_01/`。最终目录由程序以独占方式创建，防止重复运行覆盖已锁定结果。缺少独立人工金标时，最终演示只作定性观察。
 
-实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)，单次实验记录见 [设备基线训练记录](training/01-device-yolo11n.md)。
+实际执行摘要及可追踪的示例见 [RESULTS.md](RESULTS.md)。训练记录包含输入与划分、参数、评价范围、误差观察和复现入口。[01 设备检测](training/01-device-yolo11n.md) · [02 导线分割](training/02-wire-segmentation.md)

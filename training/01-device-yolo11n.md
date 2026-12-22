@@ -7,7 +7,7 @@
 - 环境为 Python 3.12.13、PyTorch 2.9.1+cpu、Ultralytics 8.3.240。
 - 预训练权重为官方 YOLO11n。训练设置为 24 epoch、512 像素、batch 4、AdamW、初始学习率 0.001、种子 42、CPU 线程 6。关闭 mosaic、mixup 和水平翻转。
 - 本地复现命令为 `python -m demo.train --epochs 24 --threads 6 --name baseline_repro`，需先按 [README](../README.md) 准备数据。
-- 实际运行 199.78 秒，退出码 0。最佳权重 SHA-256 为 `9891e7977a542330e64173fde1ec77a2f4fc02511818266e79ea3bc838f3e339`。本地完整参数、训练日志及清单快照在 `runs/baseline/ 和 runs/baseline.log`。
+- 实际运行 199.78 秒，退出码 0。最佳权重 SHA-256 为 `9891e7977a542330e64173fde1ec77a2f4fc02511818266e79ea3bc838f3e339`。本地完整参数、训练日志及清单快照在 `runs/baseline/` 和 `runs/baseline.log`。[逐轮指标](01-device-yolo11n-epochs.csv)
 
 ## 观察
 
