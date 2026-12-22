@@ -1,0 +1,5 @@
+# Preserve the byte-level checksums of the independent review archive.
+/training/independent/frozen_cases.json -text whitespace=cr-at-eol
+/training/independent/frozen_cases.md -text whitespace=cr-at-eol
+/training/independent/build_frozen.py -text
+/training/independent/probe.py -text

@@ -56,17 +56,41 @@ P57 (466,541) 处，参考设备框对照的 r20 把发电机上缘弧线认成�
 .venv/Scripts/python.exe -u -m demo.train_relations --name line_relations
 .venv/Scripts/python.exe -m demo.infer development --drawing p057 --output outputs/line_relations_p057_geometry
 .venv/Scripts/python.exe -m demo.infer development --drawing p057 --relation-weights runs/line_relations/final.pt --output outputs/line_relations_p057
-.venv/Scripts/python.exe -m demo.eval_frozen_relations --cases training/independent/frozen_cases.json --scratch D:/Work/Orca-Runs/20261222-yolo-line-relations/indep_scratch --weights runs/line_relations/final.pt --output runs/line_relations/frozen
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ~~~
 
-五条命令均退出 0，13 项测试通过。复现时使用新输出目录名。日志及退出码位于 runs/line_relations*.log 和 runs/line_relations*.exit.txt。
+训练、两次推理、测试和冻结评测均退出 0，13 项测试通过。复现时使用新输出目录名。日志及退出码位于 runs/line_relations*.log 和 runs/line_relations*.exit.txt。冻结评测的 `$scratch` 需要存放审查员的合成图。可按下列命令从仓库内的生成器重建，冻结案例文件仍使用版本库中的原件。
+
+~~~powershell
+$scratch = 'runs/line_relations_review_inputs'
+@'
+from pathlib import Path
+from shutil import copy2
+import subprocess
+import sys
+
+import pymupdf
+from demo.dataset import COMPILATION, PAGES
+
+root = Path(sys.argv[1])
+scripts = root / "generator"
+scripts.mkdir(parents=True, exist_ok=True)
+for filename in ("build_frozen.py", "probe.py"):
+    copy2(Path("training/independent") / filename, scripts / filename)
+with pymupdf.open(COMPILATION) as pdf:
+    for page, (xref, _) in PAGES.items():
+        image = pdf.extract_image(xref)
+        (root / f'p{page:03}.{image["ext"]}').write_bytes(image["image"])
+subprocess.run([sys.executable, str(scripts / "build_frozen.py"), str(root)], check=True)
+'@ | .venv/Scripts/python.exe - $scratch
+.venv/Scripts/python.exe -m demo.eval_frozen_relations --cases training/independent/frozen_cases.json --scratch $scratch --weights runs/line_relations/final.pt --output runs/line_relations_review_repro
+~~~
 
 `demo/train_relations.py` 在原始训练后修改了评测计数条件，以纳入结构保护检查。原始 `provenance.json` 如实记录训练时脚本的 SHA-256 `fd44ecb291bf0437f18113f1e753e93751997a1a376468daf23073939bc3591e`。提交 `9190cf9` 中脚本的 SHA-256 为 `69a50a1ce5827923c1f435f90bd5873de4289b93dcb9fa4e793a561e32b922fd`。审查员用提交版重跑，权重、候选与几何对照 JSON 的哈希一致，逐轮损失结果一致。
 
 下表的 `results.csv` 和 `provenance.json` 哈希只用于核验原始产物。重跑时，前者的逐轮墙钟耗时会变化，后者记录的训练脚本摘要与原始版本不同，因此两份文件的原始哈希均无法按提交版重跑复现。
 
-冻结审查文件按原字节提交。校验 `independent/frozen_cases.sha256` 时使用 Git 原始文件内容，或从未启用换行转换的检出中校验。
+冻结审查文件按原字节提交。`.gitattributes` 对摘要登记的四个文件禁用换行转换，可在检出后直接校验 `independent/frozen_cases.sha256`。
 
 | 文件 | SHA-256 |
 | --- | --- |
