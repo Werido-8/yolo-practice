@@ -7,6 +7,7 @@ from pathlib import Path
 os.environ.setdefault("YOLO_CONFIG_DIR", str(Path(".venv/ultralytics").resolve()))
 
 import cv2
+import numpy as np
 import pymupdf
 import torch
 import ultralytics
@@ -30,10 +31,26 @@ def runtime_versions():
             "pymupdf": pymupdf.__version__}
 
 
-def detection(image, weights, conf):
+def read_device_profile(path):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    classes = profile["classes"]
+    names = [item["name"] for item in classes]
+    if (not all(isinstance(name, str) and name for name in names)
+            or not all(isinstance(item["tag"], str) and item["tag"].isascii() for item in classes)
+            or names[:len(EXPANDED_NAMES)] != EXPANDED_NAMES or len(set(names)) != len(names)
+            or [item["id"] for item in classes] != list(range(len(classes)))):
+        raise ValueError("The device profile must preserve the first five class IDs and use unique names")
+    weights = Path(profile["weights"])
+    if "weights_sha256" in profile and sha256(weights) != profile["weights_sha256"]:
+        raise ValueError("The device profile weights differ from the recorded SHA-256")
+    return weights, classes
+
+
+def detection(image, weights, conf, expected_names=None):
     model = YOLO(weights)
-    names = list(model.names.values())
-    if names not in (NAMES, EXPANDED_NAMES):
+    names = [model.names[i] for i in range(len(model.names))]
+    allowed = (NAMES, EXPANDED_NAMES) if expected_names is None else (expected_names,)
+    if names not in allowed:
         raise ValueError(f"Unexpected model classes: {model.names}")
     h, w = image.shape[:2]
     tiles = list(windows(w, h))
@@ -69,12 +86,42 @@ def detection(image, weights, conf):
     return devices, conflicts, tiles
 
 
+def inference_overlays(output, image, result, classes):
+    extra = [device for device in result["devices"] if device["class_id"] >= len(EXPANDED_NAMES)]
+    if not extra:
+        draw_overlays(output, image, result)
+        return
+    legacy = [device for device in result["devices"] if device["class_id"] < len(EXPANDED_NAMES)]
+    draw_overlays(output, image, {**result, "devices": legacy})
+    scale = max(1, round(max(image.shape[:2]) / 1000))
+    font = max(0.35, min(0.85, max(image.shape[:2]) / 2500))
+    for name in ("devices.png", "topology.png"):
+        path = output / name
+        panel = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        for device in extra:
+            x0, y0, x1, y1 = map(round, device["bbox_px"])
+            caption = device["id"]
+            if name == "devices.png":
+                tag = classes[device["class_id"]]["tag"]
+                caption = f'{caption} {tag} {device["confidence"]:.2f}'
+            color = (136, 92, 30)
+            cv2.rectangle(panel, (x0, y0), (x1, y1), color, scale)
+            (w, h), _ = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, font, scale)
+            point = (max(0, min(x0, panel.shape[1] - w - 2)), max(h + 2, y0 - 3))
+            cv2.putText(panel, caption, point, cv2.FONT_HERSHEY_SIMPLEX, font, (255, 255, 255),
+                        3 * scale, cv2.LINE_AA)
+            cv2.putText(panel, caption, point, cv2.FONT_HERSHEY_SIMPLEX, font, color, scale, cv2.LINE_AA)
+        save_png(path, panel)
+
+
 def test_row():
     return next(row for row in rows() if row["drawing_id"] == "external_test")
 
 
 def infer(args):
     vector = None
+    angled_vectors = None
+    slanted = getattr(args, "slanted", False)
     if args.drawing:
         draw, = [row for row in device_plan(expanded=True)[0] if row["drawing_id"] == args.drawing]
         source = Path(draw["source"])
@@ -93,18 +140,41 @@ def infer(args):
         source = args.pdf
         page_number = args.page
         source_hash = sha256(source)
-        role = "final_test" if args.final else "development_pdf"
+        role = getattr(args, "dataset_role", "final_test" if args.final else "development_pdf")
+        expected_source_hash = getattr(args, "expected_source_hash", None)
+        if expected_source_hash is not None and source_hash != expected_source_hash:
+            raise ValueError("The qualitative source differs from the frozen SHA-256")
         if not args.final and source_hash == test_row()["sha256"]:
             raise ValueError("The confirmed final test PDF is sealed")
         if page_number < 1:
             raise ValueError("Physical page numbers start at 1")
         with pymupdf.open(source) as doc:
             page_total = len(doc)
-            image, vector, metadata = render_page(doc[page_number-1], args.dpi, args.clip, args.line_mode)
+            page = doc[page_number-1]
+            try:
+                image, vector, metadata = render_page(page, args.dpi, args.clip, args.line_mode)
+            except ValueError as error:
+                if not slanted or str(error) != "No reliable orthogonal stroked paths in the requested region":
+                    raise
+                image, _, metadata = render_page(page, args.dpi, args.clip, "raster")
+                from .slanted import is_slanted, pdf_segments
+
+                angled_vectors = list(pdf_segments(page, metadata["original_to_pdf_pt"], image.shape[:2]))
+                scale = max(1, round(min(image.shape[:2]) / 750))
+                if not any(is_slanted(a, b, 27 * scale) for a, b, _ in angled_vectors):
+                    raise
+                vector = np.zeros(image.shape[:2], dtype=np.uint8)
+            if slanted and vector is not None and angled_vectors is None:
+                from .slanted import pdf_segments
+
+                angled_vectors = list(pdf_segments(page, metadata["original_to_pdf_pt"], image.shape[:2]))
     torch.set_num_threads(6)
     height, width = image.shape[:2]
-    weights_hash = sha256(args.weights)
-    devices, conflicts, tiles = detection(image, args.weights, args.conf)
+    device_profile = getattr(args, "device_profile", None)
+    weights, classes = read_device_profile(device_profile) if device_profile else (args.weights, None)
+    class_names = [item["name"] for item in classes] if classes is not None else None
+    weights_hash = sha256(weights)
+    devices, conflicts, tiles = detection(image, weights, args.conf, class_names)
     wire_weights = getattr(args, "wire_weights", None)
     probability = None
     if wire_weights is not None and vector is None:
@@ -117,18 +187,26 @@ def infer(args):
         from .line_relations import load_relation_model
 
         relation_model = load_relation_model(relation_weights)
-    result = topology(image, devices, vector, probability, relation_model)
+    result = topology(image, devices, vector, probability, relation_model, slanted=slanted,
+                      slanted_vectors=angled_vectors)
     result["conflicts"].extend(conflicts)
     result.update(schema_version=1, source={
         "path": source.as_posix(), "sha256": source_hash, "page": page_number, "page_count": page_total,
         "width_px": width, "height_px": height, "drawing_id": args.drawing or source.stem,
         "dataset_role": role, **metadata,
     }, inference={
-        "weights": args.weights.as_posix(), "weights_sha256": weights_hash,
+        "weights": weights.as_posix(), "weights_sha256": weights_hash,
         "confidence_threshold": args.conf, "tile_windows_px": tiles,
         "line_method": "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal",
         "runtime": runtime_versions(),
     })
+    if device_profile is not None:
+        result["inference"]["device_profile"] = {
+            "path": device_profile.as_posix(), "sha256": sha256(device_profile), "classes": classes,
+        }
+    if slanted:
+        result["inference"]["slanted"] = {"enabled": True,
+                                           "path_evidence": "vector" if angled_vectors is not None else "ink"}
     result["scope"] = "static drawing connection candidates; equipment interiors are open in this graph"
     if relation_weights is not None:
         from .line_relations import THRESHOLD
@@ -145,7 +223,11 @@ def infer(args):
         }
     transcript = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     args.output.mkdir(parents=True, exist_ok=args.final)
-    draw_overlays(args.output, image, result)
+    inference_overlays(args.output, image, result, classes)
+    if slanted:
+        from .slanted import draw_evidence
+
+        draw_evidence(args.output, image, result)
     if probability is not None:
         save_png(args.output / "wire_probability.png", (probability * 255).astype("uint8"))
         save_png(args.output / "wire_mask.png",
@@ -205,8 +287,16 @@ def run_final():
                              pdf=Path(config["pdf"]), weights=Path(config["weights"])))
 
 
-def inference_options(parser):
-    parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
+def inference_options(parser, experimental=False):
+    weights = parser.add_mutually_exclusive_group() if experimental else parser
+    weights.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)
+    if experimental:
+        weights.add_argument("--device-profile", type=Path,
+                             help="Use a frozen set of device weights and ordered class names")
+        parser.add_argument("--slanted", action="store_true", help="Trace visible non-orthogonal conductors")
+        parser.add_argument("--wire-weights", type=Path,
+                            help="Optionally filter raster strokes with experimental WireNet weights")
+        parser.add_argument("--relation-weights", type=Path, help="Enable experimental local line relations")
     parser.add_argument("--conf", type=float, default=0.25)
     parser.add_argument("--dpi", type=int, default=200)
     parser.add_argument("--page", type=int, default=1)
@@ -222,11 +312,7 @@ def main():
     sources.add_argument("--drawing", help="Frozen development drawing ID from data/manifest.csv")
     sources.add_argument("--pdf", type=Path)
     development.add_argument("--output", type=Path, required=True)
-    development.add_argument("--wire-weights", type=Path,
-                             help="Optionally filter raster strokes with experimental WireNet weights")
-    development.add_argument("--relation-weights", type=Path,
-                             help="Enable experimental local line relations")
-    inference_options(development)
+    inference_options(development, experimental=True)
     freeze = actions.add_parser("freeze-test")
     freeze.add_argument("--validation-report", type=Path, required=True)
     inference_options(freeze)

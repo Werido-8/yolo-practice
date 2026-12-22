@@ -108,14 +108,15 @@ def inspect_intersections(strokes, ink, blocked, tolerance):
     return joins
 
 
-def attach_ports(devices, strokes, joins, blocked, limit):
+def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
     ports = []
     conflicts = []
     matches = defaultdict(list)
     strokes_by_id = {line.id: line for line in strokes}
     junction_endpoints = {
         (line_id, i) for join in joins if join["status"] == "candidate"
-        for line_id in join["line_ids"] for i, xy in enumerate(strokes_by_id[line_id].ends)
+        for line_id in join["line_ids"] if line_id in strokes_by_id
+        for i, xy in enumerate(strokes_by_id[line_id].ends)
         if max(abs(xy[k] - join["xy_px"][k]) for k in (0, 1)) <= limit
     }
     for line in strokes:
@@ -148,6 +149,8 @@ def attach_ports(devices, strokes, joins, blocked, limit):
             elif candidates:
                 conflicts.append({"xy_px": end, "line_id": line.id, "status": "uncertain",
                                   "reason": "multiple_device_faces", "faces": candidates})
+    for device_id, side, point, line_id, end in slanted_contacts:
+        matches[device_id, side].append((point, line_id, end))
     for device in devices:
         d = device["id"]
         sides = [side for side in ("left", "right", "top", "bottom") if (d, side) in matches]
@@ -186,7 +189,8 @@ def wire_support(line, probabilities):
     return float(np.mean(strand >= 0.50))
 
 
-def topology(image, devices, vector=None, wire_probability=None, relation_model=None):
+def topology(image, devices, vector=None, wire_probability=None, relation_model=None, *,
+             slanted=False, slanted_vectors=None):
     height, width = image.shape[:2]
     scale = max(1, round(min(width, height) / 750))
     ink = ink_mask(image)
@@ -211,9 +215,20 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
         strokes, joins, relations = evaluate_relations(
             strokes, joins, paths, visible, blocked, scale, relation_model, wire_probability
         )
-    ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale)
+    angled = []
+    contacts = []
+    if slanted:
+        from .slanted import find_slanted, slanted_topology
 
-    parents = {stroke.id: stroke.id for stroke in strokes}
+        angled = find_slanted(visible, scale, slanted_vectors, wire_probability)
+        angled_joins, contacts = slanted_topology(strokes, angled, devices, ink, visible, blocked, scale)
+        for join in angled_joins:
+            join["id"] = f"j{len(joins)+1}"
+            joins.append(join)
+    ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale, contacts)
+
+    all_strokes = [*strokes, *angled]
+    parents = {stroke.id: stroke.id for stroke in all_strokes}
 
     def root(line_id):
         while parents[line_id] != line_id:
@@ -226,7 +241,7 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
             a, b = join["line_ids"]
             parents[root(b)] = root(a)
     groups = defaultdict(list)
-    for stroke in strokes:
+    for stroke in all_strokes:
         groups[root(stroke.id)].append(stroke)
     nets, by_line = [], {}
     for group in groups.values():
@@ -250,6 +265,9 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
             net["port_ids"].append(port["id"])
             connections.append({"port_id": port["id"], "net_id": net["id"], "status": "candidate",
                                 "evidence_line_id": port["line_id"]})
+            if port["line_id"].startswith("a"):
+                connections[-1]["evidence"] = {"type": "ink", "kind": "device_face_tangent",
+                                               "contact_points_px": [port["line_endpoint_px"], port["xy_px"]]}
     method = "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal"
     lines = [
         {"id": s.id, "points_px": s.ends, "method": method, "stroke_width_px": s.width,
@@ -257,6 +275,9 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
          and sum(j["kind"] == "t_junction" and s.id in j["line_ids"] for j in joins) >= 2}
         for s in strokes
     ]
+    lines.extend({"id": s.id, "points_px": s.ends, "method": s.evidence["type"] + "_slanted",
+                  "stroke_width_px": s.width, "candidate_busbar": False, "evidence": s.evidence}
+                 for s in angled)
     result = {"devices": devices, "ports": ports, "lines": lines, "junctions": joins,
               "nets": nets, "connections": connections, "conflicts": conflicts}
     if relations is not None:
