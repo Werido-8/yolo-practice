@@ -1,0 +1,1320 @@
+{
+ "frozen_at_local": "2026-12-22T14:55:02+09:00",
+ "schema": "relation truth in {connected, not_connected, uncertain}",
+ "sealed_final_test_opened": false,
+ "n_cases": 40,
+ "cases": [
+  {
+   "id": "R01",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p032",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "9b8312559169560fdc8d1ad59161d440604f00a2a84f366ec316a1bc85d3e866"
+   },
+   "split_group": "drawing_family:single_bus",
+   "manifest_split": "train",
+   "center_px": [
+    286,
+    87
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 3,
+     "S": 32,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "WL1 vertical meets earthing-switch horizontal; no dot, T geometry",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R02",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p032",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "9b8312559169560fdc8d1ad59161d440604f00a2a84f366ec316a1bc85d3e866"
+   },
+   "split_group": "drawing_family:single_bus",
+   "manifest_split": "train",
+   "center_px": [
+    93,
+    88
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 1,
+     "E": 40,
+     "S": 27,
+     "W": 2
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "horizontal from QE top bar turns down at its end",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R03",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p032",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "9b8312559169560fdc8d1ad59161d440604f00a2a84f366ec316a1bc85d3e866"
+   },
+   "split_group": "drawing_family:single_bus",
+   "manifest_split": "train",
+   "center_px": [
+    818,
+    411
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 40,
+     "S": 3,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "WL3 column lands on busbar W",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R04",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p032",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "9b8312559169560fdc8d1ad59161d440604f00a2a84f366ec316a1bc85d3e866"
+   },
+   "split_group": "drawing_family:single_bus",
+   "manifest_split": "train",
+   "center_px": [
+    432,
+    413
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 40,
+     "S": 28,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "28 px lead from busbar W down to QS1 top bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R05",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    252,
+    157
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 17,
+     "E": 40,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "WL1 riser reaches busbar W2 beneath the disconnector",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R06",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    252,
+    405
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 3,
+     "S": 2,
+     "W": 40
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "riser turns left to the QS31/QS22 junction",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R07",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    248,
+    878
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 40,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "uncertain",
+   "short_lead": false,
+   "truth_basis": "G1 lead passes busbar W1; no dot, drawing uses no dots anywhere",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R08",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    625,
+    878
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 40,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "uncertain",
+   "short_lead": false,
+   "truth_basis": "G3 lead passes busbar W1; no dot, no crossing convention",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R09",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    625,
+    401
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 0,
+     "E": 40,
+     "S": 40,
+     "W": 1
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "G3 lead turns into QS-column junction",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R10",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p040",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "38e2864ea08c78fe569fd08cf145fe5889aba9a6287bfbbe97b4cf02ed2b6cd1"
+   },
+   "split_group": "drawing_family:breaker_and_half",
+   "manifest_split": "train",
+   "center_px": [
+    744,
+    640
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 3,
+     "S": 1,
+     "W": 40
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "WL3 riser turns left into the QS21 junction",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R11",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p044",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "69e856a6716bc9e6631f9352250e70f87c665d2d31039ef6e7ad9598469d6c6f"
+   },
+   "split_group": "drawing_family:unit_connection",
+   "manifest_split": "train",
+   "center_px": [
+    580,
+    308
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 1,
+     "S": 2,
+     "W": 40
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "transformer tertiary lead turns up to QS31",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R12",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p044",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "69e856a6716bc9e6631f9352250e70f87c665d2d31039ef6e7ad9598469d6c6f"
+   },
+   "split_group": "drawing_family:unit_connection",
+   "manifest_split": "train",
+   "center_px": [
+    48,
+    17
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 40,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "busbar tap down to QS22",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R13",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p044",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "69e856a6716bc9e6631f9352250e70f87c665d2d31039ef6e7ad9598469d6c6f"
+   },
+   "split_group": "drawing_family:unit_connection",
+   "manifest_split": "train",
+   "center_px": [
+    393,
+    17
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 40,
+     "S": 29,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "short stub from busbar to QS22 top bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R14",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p047",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "c2e9a4a9a23db646caef1289e46f47059f961d1b88c2c9ecfe3970b8e2b76b5f"
+   },
+   "split_group": "drawing_family:bridge_connection",
+   "manifest_split": "train",
+   "center_px": [
+    742,
+    273
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 27,
+     "S": 40,
+     "W": 0
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "23 px lead from column to QF3 end bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R15",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p047",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "c2e9a4a9a23db646caef1289e46f47059f961d1b88c2c9ecfe3970b8e2b76b5f"
+   },
+   "split_group": "drawing_family:bridge_connection",
+   "manifest_split": "train",
+   "center_px": [
+    1042,
+    273
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 0,
+     "S": 40,
+     "W": 33
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "27 px lead from column to QF3 end bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R16",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p047",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "c2e9a4a9a23db646caef1289e46f47059f961d1b88c2c9ecfe3970b8e2b76b5f"
+   },
+   "split_group": "drawing_family:bridge_connection",
+   "manifest_split": "train",
+   "center_px": [
+    105,
+    358
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 36,
+     "E": 40,
+     "S": 40,
+     "W": 0
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "40 px lead from column to QF3 end bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R17",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p047",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "c2e9a4a9a23db646caef1289e46f47059f961d1b88c2c9ecfe3970b8e2b76b5f"
+   },
+   "split_group": "drawing_family:bridge_connection",
+   "manifest_split": "train",
+   "center_px": [
+    890,
+    480
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 1,
+     "E": 1,
+     "S": 0,
+     "W": 14
+    }
+   },
+   "join_kind": "dashed_linkage",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "dashed mechanical linkage QS1-QS2 is not a conductor",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R18",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p057",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "ba6b96355f82f2ed7fc2cfeacf802aefe5c379ed3903106d7d536a7c289c5858"
+   },
+   "split_group": "drawing_family:auxiliary_supply",
+   "manifest_split": "internal_val",
+   "center_px": [
+    95,
+    368
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 40,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "vertical taps upper busbar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R19",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p057",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "ba6b96355f82f2ed7fc2cfeacf802aefe5c379ed3903106d7d536a7c289c5858"
+   },
+   "split_group": "drawing_family:auxiliary_supply",
+   "manifest_split": "internal_val",
+   "center_px": [
+    95,
+    398
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 32,
+     "E": 40,
+     "S": 17,
+     "W": 40
+    }
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "uncertain",
+   "short_lead": false,
+   "truth_basis": "same vertical passes lower busbar; no dot, no convention",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R20",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p057",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "ba6b96355f82f2ed7fc2cfeacf802aefe5c379ed3903106d7d536a7c289c5858"
+   },
+   "split_group": "drawing_family:auxiliary_supply",
+   "manifest_split": "internal_val",
+   "center_px": [
+    149,
+    282
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 38,
+     "E": 26,
+     "S": 0,
+     "W": 19
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "riser meets horizontal joining two disconnectors",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R21",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p057",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "ba6b96355f82f2ed7fc2cfeacf802aefe5c379ed3903106d7d536a7c289c5858"
+   },
+   "split_group": "drawing_family:auxiliary_supply",
+   "manifest_split": "internal_val",
+   "center_px": [
+    480,
+    282
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 36,
+     "S": 20,
+     "W": 1
+    }
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "32 px lead from transformer column to isolator bar",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R22",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p057",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "ba6b96355f82f2ed7fc2cfeacf802aefe5c379ed3903106d7d536a7c289c5858"
+   },
+   "split_group": "drawing_family:auxiliary_supply",
+   "manifest_split": "internal_val",
+   "center_px": [
+    607,
+    283
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 1,
+     "E": 2,
+     "S": 40,
+     "W": 40
+    }
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "horizontal turns down to breaker",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R23",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p023",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "d0032bb840c2ab6f2e4f646774d8ff7003da543bcc96ce070d044cb4ae54a0df"
+   },
+   "split_group": "drawing_family:thermal_plant_main",
+   "manifest_split": "train",
+   "center_px": [
+    53,
+    229
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 22,
+     "E": 40,
+     "S": 38,
+     "W": 21
+    }
+   },
+   "join_kind": "marked_crossing",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "filled dot on W5 where column crosses; dot convention used on this drawing",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R24",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p023",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "d0032bb840c2ab6f2e4f646774d8ff7003da543bcc96ce070d044cb4ae54a0df"
+   },
+   "split_group": "drawing_family:thermal_plant_main",
+   "manifest_split": "train",
+   "center_px": [
+    97,
+    254
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 40,
+     "S": 13,
+     "W": 40
+    }
+   },
+   "join_kind": "marked_crossing",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "filled dot on W4",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R25",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p023",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "d0032bb840c2ab6f2e4f646774d8ff7003da543bcc96ce070d044cb4ae54a0df"
+   },
+   "split_group": "drawing_family:thermal_plant_main",
+   "manifest_split": "train",
+   "center_px": [
+    53,
+    254
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 40,
+     "E": 40,
+     "S": 13,
+     "W": 21
+    }
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "same column crosses W4 with no dot while neighbours use dots deliberately; dot-convention reading (drawing marks intended joins with dots); confidence medium",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R26",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p023",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "d0032bb840c2ab6f2e4f646774d8ff7003da543bcc96ce070d044cb4ae54a0df"
+   },
+   "split_group": "drawing_family:thermal_plant_main",
+   "manifest_split": "train",
+   "center_px": [
+    97,
+    229
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 23,
+     "E": 40,
+     "S": 38,
+     "W": 40
+    }
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "column crosses W5 with no dot; dot convention evident; dot-convention reading (drawing marks intended joins with dots); confidence medium",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "R27",
+   "origin": "real_textbook",
+   "annotation_type": "代理标注",
+   "source": {
+    "drawing_id": "p023",
+    "page_image_native_px": true,
+    "compilation_sha256": "73f7a98c361b71423d4af86629117f8a43fabbc0221ad991e3768291bfb4255d",
+    "extracted_image_sha256": "d0032bb840c2ab6f2e4f646774d8ff7003da543bcc96ce070d044cb4ae54a0df"
+   },
+   "split_group": "drawing_family:thermal_plant_main",
+   "manifest_split": "train",
+   "center_px": [
+    253,
+    609
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 12,
+     "E": 40,
+     "S": 36,
+     "W": 40
+    }
+   },
+   "join_kind": "marked_crossing",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "filled dot at 10 kV bus W3",
+   "claim_scope": "development-only if page is a training page; p057 is the only internal_val page"
+  },
+  {
+   "id": "S01",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "t",
+    "seed": 2026122201,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "254a067deaac23d890fc64acb8631aa59237cf6ad4220c700c510e933bb7b85f",
+    "image_file": "syn/S01.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:t",
+   "center_px": [
+    99,
+    94
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 60,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "T by construction",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S02",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "bend",
+    "seed": 2026122202,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "333a95097807511398dac5b366d87b3e50dc6f9e922802f9912ee9a7d381a4a5",
+    "image_file": "syn/S02.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:bend",
+   "center_px": [
+    106,
+    105
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 1,
+     "E": 1,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 2,
+    "devices_bbox_px": []
+   },
+   "join_kind": "bend",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "L corner by construction",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S03",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "dot4",
+    "seed": 2026122203,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "7a28723177049efbd76faae1b6770db496483c709eb2c9da037afaca07614732",
+    "image_file": "syn/S03.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:dot4",
+   "center_px": [
+    101,
+    98
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 60,
+     "E": 60,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "marked_crossing",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "filled dot on four-way crossing",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S04",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "plain_cross",
+    "seed": 2026122204,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "245012749ec37dc5b8fc34cba0748984ad5a97ec51e0e4399c09c0b85e8e382d",
+    "image_file": "syn/S04.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:plain_cross",
+   "center_px": [
+    106,
+    102
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 60,
+     "E": 60,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 4,
+    "devices_bbox_px": []
+   },
+   "join_kind": "unmarked_crossing",
+   "truth_relation": "uncertain",
+   "short_lead": false,
+   "truth_basis": "plain crossing, no convention declared",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S05",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "hop",
+    "seed": 2026122205,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "10e4bbb51f87a2ae4a8e30961e22a2b80bcb67b1bc3b02c976c39c2d7984fa99",
+    "image_file": "syn/S05.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:hop",
+   "center_px": [
+    106,
+    94
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 60,
+     "E": 2,
+     "S": 60,
+     "W": 2
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "explicit_crossover",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "hop arc = explicit cross-over, by construction",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S06",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "gap",
+    "seed": 2026122206,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "66995c02b074f1dcc74f6bf14c6a6a8de62a2844fe8e9ed607004dae9740e30a",
+    "image_file": "syn/S06.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:gap",
+   "center_px": [
+    95,
+    106
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 60,
+     "S": 2,
+     "W": 60
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "gap_break",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "stub stops short of the bus with a visible gap",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S07",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "short_lead_dev",
+    "seed": 2026122207,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "396ab586cad1bbf28de3b6ae3a739f39fc6881c3fe3b83445a3f98412adb9646",
+    "image_file": "syn/S07.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:short_lead_dev",
+   "center_px": [
+    97,
+    94
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 60,
+     "S": 14,
+     "W": 60
+    },
+    "stroke_width_px": 4,
+    "devices_bbox_px": [
+     [
+      83,
+      106,
+      111,
+      138
+     ]
+    ]
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": true,
+   "truth_basis": "12 px lead bus->device box",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S08",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "adjacent_boxes",
+    "seed": 2026122208,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "606734f2dc2cf1c7565d24f130c32e36cb627611ea9b880461be50a112829b20",
+    "image_file": "syn/S08.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:adjacent_boxes",
+   "center_px": [
+    98,
+    101
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 0,
+     "E": 0,
+     "S": 0,
+     "W": 0
+    },
+    "stroke_width_px": 2,
+    "devices_bbox_px": [
+     [
+      58,
+      85,
+      93,
+      117
+     ],
+     [
+      103,
+      85,
+      138,
+      117
+     ]
+    ]
+   },
+   "join_kind": "cross_device_guard",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "two device boxes 10 px apart; wires only on outer sides; no edge across the pair",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S09",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "near_miss_box",
+    "seed": 2026122209,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "36be07313db1d34ff2b0f1ec249119c12b23b4ae50073205186e83aaa033d153",
+    "image_file": "syn/S09.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:near_miss_box",
+   "center_px": [
+    102,
+    97
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 0,
+     "E": 0,
+     "S": 0,
+     "W": 60
+    },
+    "stroke_width_px": 2,
+    "devices_bbox_px": [
+     [
+      126,
+      81,
+      162,
+      113
+     ]
+    ]
+   },
+   "join_kind": "port_near_no_connection",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "line ends 26 px short of device face; no port edge",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S10",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "through_box",
+    "seed": 2026122210,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "3dc67115edf1c66d974402f58fdd933f37f892dec1e6b9cdb6a49ca719f75efe",
+    "image_file": "syn/S10.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:through_box",
+   "center_px": [
+    105,
+    103
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 1,
+     "E": 60,
+     "S": 1,
+     "W": 60
+    },
+    "stroke_width_px": 2,
+    "devices_bbox_px": [
+     [
+      85,
+      87,
+      125,
+      119
+     ]
+    ]
+   },
+   "join_kind": "cross_device_guard",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "collinear wires on both sides of one box must not merge nets through the device",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S11",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "thick_bus",
+    "seed": 2026122211,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "8b07508590199d4bd9221eefa21356d160a04a4e08a073365033eb8ca1a7d463",
+    "image_file": "syn/S11.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:thick_bus",
+   "center_px": [
+    100,
+    104
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 4,
+     "E": 60,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 2,
+    "devices_bbox_px": []
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "stub off a 7 px bus",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S12",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "dot_t",
+    "seed": 2026122212,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "ccdcdea49aa082cdb396f15591e0654ee7f88567c708f266bfa03739aa2a0c49",
+    "image_file": "syn/S12.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:dot_t",
+   "center_px": [
+    104,
+    97
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 6,
+     "E": 60,
+     "S": 60,
+     "W": 60
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "t_junction",
+   "truth_relation": "connected",
+   "short_lead": false,
+   "truth_basis": "dotted T",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  },
+  {
+   "id": "S13",
+   "origin": "synthetic",
+   "annotation_type": "合成",
+   "source": {
+    "generator": "training/independent/build_frozen.py",
+    "template": "parallel",
+    "seed": 2026122213,
+    "canvas_px": [
+     200,
+     200
+    ],
+    "image_sha256": "846ea891af84b2c9bc0f36a9ea7648f74d888d9f1266db6b7ea8ff900b5e2399",
+    "image_file": "syn/S13.png (regenerated, not committed)"
+   },
+   "split_group": "synthetic_template:parallel",
+   "center_px": [
+    97,
+    94
+   ],
+   "local_geometry": {
+    "arm_lengths_px": {
+     "N": 2,
+     "E": 60,
+     "S": 2,
+     "W": 60
+    },
+    "stroke_width_px": 3,
+    "devices_bbox_px": []
+   },
+   "join_kind": "near_parallel_no_contact",
+   "truth_relation": "not_connected",
+   "short_lead": false,
+   "truth_basis": "two lines 9 px apart, never touch",
+   "claim_scope": "synthetic: determinism/guard checks only; not evidence of business generalisation"
+  }
+ ]
+}
