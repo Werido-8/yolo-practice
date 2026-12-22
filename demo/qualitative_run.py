@@ -2,8 +2,11 @@
 
 import argparse
 import json
+import re
+import sys
 import traceback
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256 as sha256_bytes
 from pathlib import Path
 
 from .dataset import MANIFEST, rows, sha256
@@ -26,6 +29,19 @@ def file_record(path):
     return {"path": Path(path).resolve().as_posix(), "sha256": sha256(path)}
 
 
+def reviewed_record(path, expected_sha256):
+    path = Path(path).resolve()
+    raw = path.read_bytes()
+    digest = sha256_bytes(raw).hexdigest()
+    if digest != expected_sha256:
+        raise ValueError("The independent review differs from the expected SHA-256")
+    findings = re.findall(r"^\s*[-*]\s+(Blocker|Major)\s*[:：]\s*(\d+)\b",
+                          raw.decode("utf-8-sig"), re.MULTILINE | re.IGNORECASE)
+    if sorted((severity.lower(), int(count)) for severity, count in findings) != [("blocker", 0), ("major", 0)]:
+        raise ValueError("The independent review must state zero Blocker and zero Major findings")
+    return {"path": path.as_posix(), "sha256": digest}
+
+
 def reject_source_as_auxiliary(source, paths):
     source = Path(source).resolve()
     for path in paths:
@@ -43,6 +59,9 @@ def freeze(args):
     auxiliary = (args.development_baseline, args.development_selected, args.independent_review,
                  args.device_profile, args.weights, args.wire_weights, args.relation_weights)
     reject_source_as_auxiliary(row["source"], (path for path in auxiliary if path is not None))
+    if not Path(row["source"]).is_file():
+        raise FileNotFoundError("The frozen external_test input is missing")
+    review = reviewed_record(args.independent_review, args.independent_review_sha256)
     baseline, selected = [json.loads(path.read_text(encoding="utf-8"))
                           for path in (args.development_baseline, args.development_selected)]
     keys = ("sha256", "page", "drawing_id")
@@ -59,7 +78,7 @@ def freeze(args):
     inputs = {"weights": file_record(weights), "manifest": file_record(MANIFEST),
               "development_baseline": file_record(args.development_baseline),
               "development_selected": file_record(args.development_selected),
-              "independent_review": file_record(args.independent_review)}
+              "independent_review": review}
     for key in ("device_profile", "wire_weights", "relation_weights"):
         file = getattr(args, key)
         if file is not None:
@@ -85,6 +104,7 @@ def freeze(args):
     with LOCK.open("x", encoding="utf-8") as file:
         json.dump(config, file, ensure_ascii=False, indent=2)
     print(f"Frozen qualitative settings: {LOCK}")
+    print(f"Independent review SHA-256: {review['sha256']}")
 
 
 def write_report(output, code):
@@ -119,8 +139,12 @@ def run():
     reject_source_as_auxiliary(row["source"], (item["path"] for item in inputs.values()))
     if inputs["manifest"] != file_record(MANIFEST):
         raise ValueError("The frozen manifest changed")
+    if not Path(config["source"]["path"]).is_file():
+        raise FileNotFoundError("The frozen external_test input is missing")
     for key, frozen in inputs.items():
-        if file_record(frozen["path"]) != frozen:
+        actual = (reviewed_record(frozen["path"], frozen["sha256"]) if key == "independent_review"
+                  else file_record(frozen["path"]))
+        if actual != frozen:
             raise ValueError(f"Frozen {key} changed")
     options = {key: Path(inputs[key]["path"]) for key in
                ("weights", "device_profile", "wire_weights", "relation_weights") if key in inputs}
@@ -133,19 +157,29 @@ def run():
     args = argparse.Namespace(**config["parameters"], **options, drawing=None, final=True, output=OUTPUT,
                               pdf=Path(config["source"]["path"]), dataset_role=config["dataset_role"],
                               expected_source_hash=config["source"]["sha256"])
-    code = 1
+    with (OUTPUT / "run.log").open("x", encoding="utf-8") as log, redirect_stdout(log), redirect_stderr(log):
+        try:
+            infer(args)
+        except BaseException as error:
+            traceback.print_exc(file=log)
+            code = 130 if isinstance(error, KeyboardInterrupt) else 1
+            record_result(code, primary_error=error)
+            raise
+        else:
+            record_result(0)
+    print(f"Qualitative output: {OUTPUT}")
+
+
+def record_result(code, primary_error=None):
     try:
-        with (OUTPUT / "run.log").open("x", encoding="utf-8") as log, redirect_stdout(log), redirect_stderr(log):
-            try:
-                infer(args)
-                code = 0
-            except BaseException:
-                traceback.print_exc(file=log)
-                raise
-    finally:
         (OUTPUT / "exit.txt").write_text(f"{code}\n", encoding="ascii")
         write_report(OUTPUT, code)
-    print(f"Qualitative output: {OUTPUT}")
+    except Exception as error:
+        traceback.print_exc(file=sys.stderr)
+        if primary_error is None:
+            (OUTPUT / "exit.txt").write_text("1\n", encoding="ascii")
+            raise
+        primary_error.add_note(f"Could not finish recording the qualitative result: {error}")
 
 
 def main():
@@ -155,6 +189,7 @@ def main():
     settings.add_argument("--development-baseline", type=Path, required=True)
     settings.add_argument("--development-selected", type=Path, required=True)
     settings.add_argument("--independent-review", type=Path, required=True)
+    settings.add_argument("--independent-review-sha256", required=True)
     inference_options(settings, experimental=True)
     actions.add_parser("run")
     args = parser.parse_args()

@@ -33,7 +33,7 @@
 
 从八条既有目视标注的 6 px 带内取实际墨迹，共 1,421 个参考像素。预测斜线 6 px 带覆盖其中 908 个（63.9%）。以覆盖单条参考墨迹的 30% 为命中门槛，命中 7/8 条。按既有标注顺序，逐段覆盖为 `120/169`、`120/178`、`158/179`、`129/170`、`116/182`、`0/166`、`138/195`、`127/182`。斜线分支和上轮模型的像素阈值各有不同定义，因此此处只比较拓扑坐标对相同参考像素的覆盖。
 
-逐个核对八个馈线向外的斜转直折点，5 个产生正确候选连接、2 个保留疑义、1 个未生成，候选折点误连 0/5。四条新端口关联可追踪到变压器可见馈线，其中 `d1_bottom → a6 → j201 → l246` 是 P59 左图启动／备用变压器右侧馈线。`a1` 已与竖线合网，其变压器侧与已有轴向线争用 `d1_left`，使该端口从候选变为疑义。右图左侧厂用变压器的右馈线全部漏检，旧五类断路器误检 `d33` 的遮罩覆盖该斜段。第八条候选 `a8` 实际是左图启动／备用变压器圆弧上的切线片段，其交叉为疑义，未合入馈线。上述计数只覆盖这张教材对照及新增候选。
+逐个核对八个馈线向外的斜转直折点，5 个产生正确候选连接、2 个保留疑义、1 个未生成，候选折点误连 0/5。四条新端口关联可追踪到变压器可见馈线，其中 `d1_bottom → a6 → j201 → l246` 是 P59 左图启动／备用变压器右侧馈线。`a1` 已与竖线合网，其变压器侧与已有轴向线争用 `d1_left`，使该端口从候选变为疑义。右图左侧厂用变压器的右馈线全部漏检，旧五类断路器误检 `d33` 的遮罩覆盖该斜段。第八条候选 `a8` 实际是左图启动／备用变压器圆弧上的切线片段，其交叉为疑义，未合入馈线。孤立候选也计为独立线网，连通改进以逐个核对的新增接点和端口为依据。上述计数只覆盖教材 P59。设备 P25 留出的使用范围见 [设备类别记录](07-device-classes.md)。
 
 ## 六类可选权重
 
@@ -50,13 +50,17 @@
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-全部 26 项测试通过，退出码为 0。用例覆盖正交回退、混合折线、带间隙的斜线、无点 X、设备遮罩与跨设备保护、未入框刀臂、圆弧和虚线联动、旋转 PDF 裁图回映、模型辅证、六类叠图及定性入口。定性入口用临时清单及合成 PDF 测试，检查成功产物、源摘要变化失败、失败日志与退出码，以及重复运行拒绝。源摘要从清单读入，首次执行前由程序核对文件字节。
+复核修订后，全部 31 项测试通过，退出码为 0，P57 默认输出仍与原 JSON 字节一致。新增回归验证了复核摘要与结论检查、运行前拒绝被改写的复核文件、报告写入失败时保留推理原始错误、开发入口在计算哈希前拒绝封存路径及其硬链接，以及仅含斜向路径的矢量模式标记。定性入口用临时清单及合成 PDF 测试成功产物、源摘要变化失败、失败日志与退出码、重复运行拒绝。冻结时只读清单中的源摘要，唯一一次执行时核对输入字节。
 
-独立复核完成后可冻结全幅物理 P1。以下使用上面的五类 P59 对照，且要求已完成的本地独立复核记录。正式 `freeze-test` 仍要求独立 `external_val`；定性运行只记录模型预测和待人工核对的例子。
+冻结物理 P1 全页须提供已核阅的独立复核文件及其 SHA-256。程序核对原始文件字节，要求结论各包含一条 `Blocker: 0` 和 `Major: 0`，将摘要写入冻结记录并回显，执行前再次核验。发布版独立记录见 [R4 独立复核](independent/r4-verification.md)。不同换行格式的文件字节可能产生不同摘要。正式 `freeze-test` 仍要求独立 `external_val`。定性运行只记录模型预测和人工核对示例。
 
 ```powershell
-.venv/Scripts/python.exe -m demo.qualitative_run freeze --development-baseline outputs/r4_slanted_p059_base/topology.json --development-selected outputs/r4_slanted_p059_final/topology.json --independent-review training/independent/r4-verification.md --weights runs/device_expansion/weights/best.pt --slanted --page 1 --dpi 200 --conf 0.25 --line-mode auto
+$review = 'training/independent/r4-verification.md'
+$reviewSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $review).Hash.ToLowerInvariant()
+.venv/Scripts/python.exe -m demo.qualitative_run freeze --development-baseline outputs/r4_slanted_p059_base/topology.json --development-selected outputs/r4_slanted_p059_final/topology.json --independent-review $review --independent-review-sha256 $reviewSha --weights runs/device_expansion/weights/best.pt --slanted --page 1 --dpi 200 --conf 0.25 --line-mode auto
 .venv/Scripts/python.exe -m demo.qualitative_run run
 ```
 
-冻结文件在本机 `runs/qualitative_plant_p1.json`。运行只接受本地清单指定并冻结的 `external_test`，以独占方式创建 `outputs/qualitative_plant_p1`。目录保存冻结设置、日志、退出码、可生成的叠图和拓扑、带待核对项的本地报告。存在输出目录时拒绝再次执行。本开发阶段未打开、渲染或运行厂内图。
+冻结文件在本机 `runs/qualitative_plant_p1.json`。运行只接受本地清单指定并冻结的 `external_test`，以独占方式创建 `outputs/qualitative_plant_p1`。目录保存冻结设置、日志、退出码、可生成的叠图和拓扑、带待核对项的本地报告。执行前先比对清单及其源路径与锁，再创建输出目录。目录存在时拒绝再次执行，推理内的源摘要校验失败也保留本次记录。
+
+访问时间核查采用代码和复核命令追踪。`dataset.rows()` 只读 CSV，数据准备仅打开教材，复核所用的 `development --drawing` 只对所选教材 PDF 读字节并渲染。旧 `development --pdf` 会先计算显式参数文件的哈希，再与清单中的 `external_test` 摘要比较，因此显式传入封存路径曾可触发一次仅哈希读取。此次复核命令未使用该路径，没有证据把访问时间变化归因到具体进程。修订后，开发入口会在读字节前拒绝已知封存路径和同文件别名，保留对另存副本的摘要拦截。

@@ -118,15 +118,28 @@ def test_row():
     return next(row for row in rows() if row["drawing_id"] == "external_test")
 
 
+def development_source_hash(source):
+    sealed = next((row for row in rows() if row["drawing_id"] == "external_test"), {})
+    if sealed.get("source"):
+        path = Path(sealed["source"])
+        if source.resolve() == path.resolve() or (path.is_file() and source.is_file() and source.samefile(path)):
+            raise ValueError("The confirmed final test PDF is sealed")
+    digest = sha256(source)
+    if digest == sealed.get("sha256"):
+        raise ValueError("The confirmed final test PDF is sealed")
+    return digest
+
+
 def infer(args):
     vector = None
     angled_vectors = None
+    slanted_only = False
     slanted = getattr(args, "slanted", False)
     if args.drawing:
         draw, = [row for row in device_plan(expanded=True)[0] if row["drawing_id"] == args.drawing]
         source = Path(draw["source"])
         page_number = int(draw["page"])
-        source_hash = sha256(source)
+        source_hash = development_source_hash(source)
         if source_hash != draw["sha256"]:
             raise ValueError("The development PDF hash differs from the manifest")
         with pymupdf.open(source) as doc:
@@ -139,35 +152,27 @@ def infer(args):
     else:
         source = args.pdf
         page_number = args.page
-        source_hash = sha256(source)
+        source_hash = sha256(source) if args.final else development_source_hash(source)
         role = getattr(args, "dataset_role", "final_test" if args.final else "development_pdf")
         expected_source_hash = getattr(args, "expected_source_hash", None)
         if expected_source_hash is not None and source_hash != expected_source_hash:
             raise ValueError("The qualitative source differs from the frozen SHA-256")
-        if not args.final and source_hash == test_row()["sha256"]:
-            raise ValueError("The confirmed final test PDF is sealed")
         if page_number < 1:
             raise ValueError("Physical page numbers start at 1")
         with pymupdf.open(source) as doc:
             page_total = len(doc)
             page = doc[page_number-1]
-            try:
-                image, vector, metadata = render_page(page, args.dpi, args.clip, args.line_mode)
-            except ValueError as error:
-                if not slanted or str(error) != "No reliable orthogonal stroked paths in the requested region":
-                    raise
-                image, _, metadata = render_page(page, args.dpi, args.clip, "raster")
+            image, vector, metadata = render_page(page, args.dpi, args.clip, args.line_mode,
+                                                   allow_slanted_only=slanted)
+            if slanted and vector is not None:
                 from .slanted import is_slanted, pdf_segments
 
                 angled_vectors = list(pdf_segments(page, metadata["original_to_pdf_pt"], image.shape[:2]))
-                scale = max(1, round(min(image.shape[:2]) / 750))
-                if not any(is_slanted(a, b, 27 * scale) for a, b, _ in angled_vectors):
-                    raise
-                vector = np.zeros(image.shape[:2], dtype=np.uint8)
-            if slanted and vector is not None and angled_vectors is None:
-                from .slanted import pdf_segments
-
-                angled_vectors = list(pdf_segments(page, metadata["original_to_pdf_pt"], image.shape[:2]))
+                slanted_only = not vector.any()
+                if slanted_only:
+                    scale = max(1, round(min(image.shape[:2]) / 750))
+                    if not any(is_slanted(a, b, 27 * scale) for a, b, _ in angled_vectors):
+                        raise ValueError("No reliable orthogonal or slanted stroked paths in the requested region")
     torch.set_num_threads(6)
     height, width = image.shape[:2]
     device_profile = getattr(args, "device_profile", None)
@@ -197,7 +202,8 @@ def infer(args):
     }, inference={
         "weights": weights.as_posix(), "weights_sha256": weights_hash,
         "confidence_threshold": args.conf, "tile_windows_px": tiles,
-        "line_method": "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal",
+        "line_method": ("pdf_vector_slanted_only" if slanted_only else
+                        "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal"),
         "runtime": runtime_versions(),
     })
     if device_profile is not None:

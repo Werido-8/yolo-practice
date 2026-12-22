@@ -11,7 +11,7 @@ NETS = [(40, 131, 25), (197, 110, 22), (143, 56, 144), (42, 119, 190),
         (116, 117, 19), (42, 57, 175)]
 
 
-def render_page(page, dpi, clip, mode):
+def render_page(page, dpi, clip, mode, *, allow_slanted_only=False):
     area = page.rect & pymupdf.Rect(clip) if clip else page.rect
     if area.is_empty:
         raise ValueError("The requested region does not overlap the page")
@@ -26,14 +26,14 @@ def render_page(page, dpi, clip, mode):
     pixel_to_page = pixel_to_rotated * inverse
     matrix = page.rotation_matrix * pymupdf.Matrix(scale, scale)
     matrix = matrix * pymupdf.Matrix(1, 0, 0, 1, -pix.x, -pix.y)
-    vector = vector_mask(page, area, matrix, image.shape[:2], mode)
+    vector = vector_mask(page, area, matrix, image.shape[:2], mode, allow_slanted_only)
     metadata = {"format": "pdf_page_render", "dpi": dpi, "clip_rotated_page_pt": list(area),
                 "page_rotation": page.rotation, "original_to_pdf_pt": list(pixel_to_page),
                 "pdf_coordinate_space": "PyMuPDF unrotated page, top-left origin"}
     return image, vector, metadata
 
 
-def vector_mask(page, area, matrix, shape, mode):
+def vector_mask(page, area, matrix, shape, mode, allow_slanted_only=False):
     if mode == "raster":
         return None
     if mode == "auto":
@@ -66,6 +66,8 @@ def vector_mask(page, area, matrix, shape, mode):
             count += 1
     if count < (1 if mode == "vector" else 8):
         if mode == "vector":
+            if allow_slanted_only:
+                return mask
             raise ValueError("No reliable orthogonal stroked paths in the requested region")
         return None
     return mask

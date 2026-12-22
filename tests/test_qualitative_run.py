@@ -12,7 +12,7 @@ import pymupdf
 
 from demo import dataset, qualitative_run
 from demo.device_expansion import EXPANDED_NAMES
-from demo.infer import inference_overlays, read_device_profile
+from demo.infer import development_source_hash, inference_overlays, read_device_profile
 
 
 class QualitativeRunTest(unittest.TestCase):
@@ -47,10 +47,11 @@ class QualitativeRunTest(unittest.TestCase):
         report["inference"]["slanted"] = {"enabled": True}
         selected.write_text(json.dumps(report), encoding="utf-8")
         review = root / "review.md"
-        review.write_text("Synthetic review receipt.\n", encoding="utf-8")
+        review.write_text("# Synthetic review\n\n- Blocker：0\n- Major: 0\n", encoding="utf-8")
         self.args = argparse.Namespace(page=1, clip=None, dpi=144, conf=0.25, line_mode="vector",
                                        slanted=True, weights=weights, device_profile=None,
                                        wire_weights=None, relation_weights=None, independent_review=review,
+                                       independent_review_sha256=dataset.sha256(review),
                                        development_baseline=baseline, development_selected=selected)
 
     def test_synthetic_run_keeps_overlay_and_refuses_repeat(self):
@@ -89,6 +90,55 @@ class QualitativeRunTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be read as an auxiliary input"):
             qualitative_run.freeze(self.args)
         self.assertFalse(self.lock.exists())
+
+    def test_freeze_rejects_wrong_review_hash_and_blocking_findings(self):
+        self.args.independent_review.write_text("- Blocker: 1\n- Major: 0\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "review differs from the expected SHA-256"):
+            qualitative_run.freeze(self.args)
+        self.args.independent_review_sha256 = dataset.sha256(self.args.independent_review)
+        with self.assertRaisesRegex(ValueError, "zero Blocker and zero Major"):
+            qualitative_run.freeze(self.args)
+        self.assertFalse(self.lock.exists())
+
+    def test_run_rejects_changed_review_before_creating_output(self):
+        qualitative_run.freeze(self.args)
+        self.args.independent_review.write_text("- Blocker: 0\n- Major: 0\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "review differs from the expected SHA-256"):
+            qualitative_run.run()
+        self.assertFalse(self.output.exists())
+
+    def test_failed_report_does_not_replace_inference_error(self):
+        qualitative_run.freeze(self.args)
+        with (patch.object(qualitative_run, "infer", side_effect=ValueError("original inference failure")),
+              patch.object(qualitative_run, "write_report", side_effect=OSError("report write failed"))):
+            with self.assertRaisesRegex(ValueError, "original inference failure"):
+                qualitative_run.run()
+        self.assertEqual((self.output / "exit.txt").read_text(encoding="ascii").strip(), "1")
+        self.assertIn("report write failed", (self.output / "run.log").read_text(encoding="utf-8"))
+
+    def test_development_rejects_known_file_and_hardlink_before_hash(self):
+        alias = self.source.with_name("alias.pdf")
+        alias.hardlink_to(self.source)
+        with patch("demo.infer.sha256", side_effect=AssertionError("must not read sealed file")):
+            for target in (self.source, alias):
+                with self.assertRaisesRegex(ValueError, "final test PDF is sealed"):
+                    development_source_hash(target)
+
+    def test_vector_only_slanted_inference_records_method(self):
+        from demo.infer import infer
+
+        development = self.source.with_name("slanted.pdf")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=200, height=150)
+            page.draw_line((47, 40), (110, 100))
+            doc.save(development)
+        args = argparse.Namespace(**{**vars(self.args), "drawing": None, "pdf": development,
+                                     "output": self.output, "final": False})
+        with patch("demo.infer.detection", return_value=([], [], [])):
+            infer(args)
+        result = json.loads((self.output / "topology.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["inference"]["line_method"], "pdf_vector_slanted_only")
+        self.assertEqual([line["method"] for line in result["lines"]], ["vector_slanted"])
 
     def test_six_class_profile_and_new_device_overlay(self):
         profile = self.lock.parent / "device_profile.json"
