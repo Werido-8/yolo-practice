@@ -1,0 +1,47 @@
+{
+  "weights": "runs/core_classes_r5/weights/best.pt",
+  "classes": [
+    {
+      "id": 0,
+      "name": "circuit_breaker",
+      "tag": "CB"
+    },
+    {
+      "id": 1,
+      "name": "disconnector",
+      "tag": "DS"
+    },
+    {
+      "id": 2,
+      "name": "transformer",
+      "tag": "TR"
+    },
+    {
+      "id": 3,
+      "name": "generator",
+      "tag": "GEN"
+    },
+    {
+      "id": 4,
+      "name": "earthing_switch",
+      "tag": "ES"
+    },
+    {
+      "id": 5,
+      "name": "surge_arrester",
+      "tag": "SA"
+    },
+    {
+      "id": 6,
+      "name": "fuse",
+      "tag": "FU"
+    },
+    {
+      "id": 7,
+      "name": "current_transformer",
+      "tag": "CT"
+    }
+  ],
+  "status": "experimental_opt_in",
+  "weights_sha256": "607b7e74f9a23771fc88322aab8867a93a3bc07166e8f89295172e84a0fc30ad"
+}

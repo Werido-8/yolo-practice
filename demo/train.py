@@ -21,6 +21,7 @@ def main():
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--expanded", action="store_true")
     variants.add_argument("--device-classes", action="store_true")
+    variants.add_argument("--core-classes", action="store_true")
     args = parser.parse_args()
     run = Path("runs") / args.name
     dataset = Path("data/expanded_devices" if args.expanded else "data")
@@ -36,6 +37,15 @@ def main():
             encoding="utf-8").splitlines()]
         if any(int(row["page"]) in EXCLUDED_PAGES for row in [*plan, *tiles]):
             raise ValueError("The prepared dataset includes the sealed drawing family")
+    if args.core_classes:
+        from .core_classes_data import WORKSPACE, validate_prepared
+        from .eval_core_classes import WEIGHTS
+
+        dataset = WORKSPACE
+        summary = validate_prepared(dataset)
+        weights, _, expected_sha256 = WEIGHTS["six_class"]
+        if sha256(weights) != expected_sha256:
+            raise ValueError("R5 initialization differs from the recorded six-class checkpoint")
     options = dict(data=str((dataset / "data.yaml").resolve()), epochs=args.epochs,
                    imgsz=512, batch=4, workers=0, device="cpu", seed=42,
                    project=str(run.parent.resolve()), name=run.name, exist_ok=True,
@@ -43,6 +53,8 @@ def main():
                    translate=0.08, scale=0.20, degrees=0, fliplr=0,
                    hsv_h=0, hsv_s=0, hsv_v=0.15, plots=False,
                    val=True, save=True, amp=False)
+    if args.core_classes:
+        options.update(deterministic=True, warmup_epochs=2.0)
     torch.set_num_threads(args.threads)
     print(f"torch={torch.__version__} ultralytics={ultralytics.__version__} "
           f"cuda={torch.cuda.is_available()} torch_threads={torch.get_num_threads()}", flush=True)
@@ -57,6 +69,11 @@ def main():
         provenance.update(dataset_plan_sha256=sha256(dataset / "plan.json"),
                           annotations_sha256=sha256("demo/device_classes.py"),
                           holdout_sha256=holdout_digest)
+    if args.core_classes:
+        provenance.update(dataset_summary_sha256=sha256(dataset / "dataset_summary.json"),
+                          data_sha256=summary["data_sha256"], real_manifest_sha256=summary["real_manifest_sha256"],
+                          synthetic_scenes_sha256=summary["synthetic_scenes_sha256"],
+                          reference_sha256=summary["reference_sha256"])
     run.mkdir(parents=True, exist_ok=False)
     record = run / "provenance.json"
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")

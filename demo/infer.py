@@ -21,6 +21,7 @@ from .labels import NAMES
 from .render import draw_overlays, render_page
 
 DEFAULT_WEIGHTS = Path("runs/baseline/weights/best.pt")
+CORE_CLASSES_PROFILE = Path("demo/core_classes_config.json")
 TEST_LOCK = Path("data/test_run_lock.json")
 TEST_OUTPUT = Path("outputs/test_plant_actual_01")
 
@@ -299,6 +300,8 @@ def inference_options(parser, experimental=False):
     if experimental:
         weights.add_argument("--device-profile", type=Path,
                              help="Use a frozen set of device weights and ordered class names")
+        weights.add_argument("--core-classes", dest="device_profile", action="store_const",
+                             const=CORE_CLASSES_PROFILE, help="Use the optional eight-class device checkpoint")
         parser.add_argument("--slanted", action="store_true", help="Trace visible non-orthogonal conductors")
         parser.add_argument("--wire-weights", type=Path,
                             help="Optionally filter raster strokes with experimental WireNet weights")

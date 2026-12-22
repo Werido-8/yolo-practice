@@ -166,6 +166,7 @@ def main():
     parser.add_argument("--reference", type=Path, default=REFERENCE)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--candidate-profile", type=Path)
+    parser.add_argument("--candidate-provenance", type=Path)
     parser.add_argument("--standard-check", type=Path)
     args = parser.parse_args()
     if args.action == "freeze":
@@ -178,14 +179,21 @@ def main():
         raise FileExistsError(args.output)
     names = DEVICE_CLASS_NAMES
     weights = dict(WEIGHTS)
+    if bool(args.candidate_profile) != bool(args.candidate_provenance):
+        parser.error("candidate evaluation requires both --candidate-profile and --candidate-provenance")
     if args.candidate_profile:
         path, classes = read_device_profile(args.candidate_profile)
+        provenance = json.loads(args.candidate_provenance.read_text(encoding="utf-8"))
+        digest = sha256(path)
+        if (provenance.get("status") != "completed" or provenance.get("best_sha256") != digest
+                or provenance.get("reference_sha256") != sha256(args.reference)):
+            raise ValueError("Candidate evaluation requires the recorded checkpoint from the frozen run")
         candidate_names = [item["name"] for item in classes]
         if len(candidate_names) >= len(DEVICE_CLASS_NAMES):
             if candidate_names[:len(DEVICE_CLASS_NAMES)] != DEVICE_CLASS_NAMES:
                 raise ValueError("The candidate profile must preserve the evaluation ID for surge_arrester")
             names = candidate_names
-        weights["candidate"] = (path, candidate_names, sha256(path))
+        weights["candidate"] = (path, candidate_names, digest)
     for path, _, expected_digest in weights.values():
         if sha256(path) != expected_digest:
             raise ValueError(f"Eval weights differ from their recorded SHA-256: {path}")
@@ -201,6 +209,8 @@ def main():
     if args.standard_check:
         splits.update(compare(standard_checks(args.standard_check), weights, names))
         result["standard_check_sha256"] = sha256(args.standard_check / "scenes.jsonl")
+    if args.candidate_provenance:
+        result["candidate_provenance_sha256"] = sha256(args.candidate_provenance)
     write_json(args.output, result)
     print(json.dumps({split: data["overall"] for split, data in splits.items()}, indent=2))
 

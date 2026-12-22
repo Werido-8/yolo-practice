@@ -1,3 +1,4 @@
+import argparse
 import unittest
 from unittest.mock import patch
 
@@ -5,9 +6,20 @@ import numpy as np
 
 from demo.device_classes import DEVICE_CLASS_NAMES
 from demo.eval_core_classes import CONFIDENCE, WEIGHTS, compare, score_page
+from demo.infer import CORE_CLASSES_PROFILE, DEFAULT_WEIGHTS, inference_options
 
 
 class CoreClassesEvaluationTest(unittest.TestCase):
+    def test_inference_core_profile_is_explicit_and_exclusive(self):
+        parser = argparse.ArgumentParser()
+        inference_options(parser, experimental=True)
+        default = parser.parse_args([])
+        self.assertEqual(default.weights, DEFAULT_WEIGHTS)
+        self.assertIsNone(default.device_profile)
+        self.assertEqual(parser.parse_args(["--core-classes"]).device_profile, CORE_CLASSES_PROFILE)
+        self.assertNotEqual(parser.parse_args(["--device-profile", "other.json"]).device_profile,
+                            CORE_CLASSES_PROFILE)
+
     def test_confusion_pairs_only_the_unmatched_references_and_predictions(self):
         names = DEVICE_CLASS_NAMES
 
