@@ -27,7 +27,7 @@ class WebUI(unittest.TestCase):
         ]))
 
     def recognize(self, args):
-        self.assertEqual(args.weights, Path("runs/device_expansion/weights/best.pt"))
+        self.assertEqual(args.weights, infer.DEFAULT_WEIGHTS)
         self.assertEqual((args.conf, args.dpi, args.page), (.25, 200, 1))
         devices = [
             {"id": "d1", "class_id": 0, "class": "circuit_breaker", "bbox_px": [5, 5, 15, 20],
@@ -62,6 +62,11 @@ class WebUI(unittest.TestCase):
         with patch.object(infer, "infer", side_effect=self.recognize):
             path, job = self.upload()
             self.assertEqual(job["status"], "done", job)
+            catalog_response = self.client.get("/api/catalog").json()
+            self.assertEqual(job["model"], catalog_response["default_model"])
+            self.assertEqual(catalog_response["models"][job["model"]]["classes"],
+                             ["circuit_breaker", "disconnector", "transformer"])
+            self.assertEqual(len(catalog_response["models"]["baseline"]["classes"]), 5)
             analysis = self.client.get(path + "/analysis").json()
             topology = self.client.get(path + "/files/topology.json").json()
             self.assertEqual(analysis["topology"], topology)
@@ -142,6 +147,51 @@ class WebUI(unittest.TestCase):
         self.assertEqual(len(drawings), 2)
         self.assertEqual({(row["family"], row["split"]) for row in drawings},
                          {("same-family", "holdout_internal")})
+
+    def test_registered_training_family_bypasses_holdout_bucket(self):
+        storage = self.root / "storage"
+        # This family hashes into the holdout bucket when it has no registration.
+        family = "fixture-family-3"
+        with patch.object(infer, "infer", side_effect=self.recognize), patch(
+            "demo.webui.source_group", return_value=(family, ""),
+        ):
+            path, job = self.upload()
+            self.assertEqual(job["status"], "done", job)
+            self.assertEqual(self.client.put(path + "/review", json={
+                "revision": 0, "actions": [],
+            }).status_code, 200)
+        review_path, = (storage / "reviews").glob("*.json")
+        record = read_json(review_path)
+        for source_split, expected in (("", "holdout_internal"), ("train", "train"),
+                                       ("train_candidate", "train")):
+            with self.subTest(source_split=source_split):
+                record["source"]["split"] = source_split
+                write_json(review_path, record)
+                result = export_dataset(storage, self.root / f"export-{source_split}", list(catalog()))
+                self.assertEqual(result["drawings"][0]["split"], expected)
+
+    def test_plant_review_export_is_marked_and_held_out(self):
+        def recognize_plant(args):
+            self.assertTrue(args.plant_p1_development)
+            args.image = self.png
+            result = self.recognize(args)
+            result["source"]["dataset_role"] = "development_plant_p1"
+            return result
+
+        with patch.object(infer, "infer", side_effect=recognize_plant), patch(
+            "demo.webui.source_group", return_value=("synthetic-plant-family", "train"),
+        ):
+            response = self.client.post("/api/plant-p1")
+            path = "/api/jobs/" + response.json()["id"]
+            cutoff = time.monotonic() + 5
+            while time.monotonic() < cutoff and self.client.get(path).json()["status"] != "done":
+                time.sleep(.02)
+            saved = self.client.put(path + "/review", json={"revision": 0, "actions": []})
+            self.assertEqual(saved.status_code, 200, saved.text)
+        manifest = export_dataset(self.root / "storage", self.root / "plant-export", list(catalog()))
+        drawing, = manifest["drawings"]
+        self.assertEqual(drawing["split"], "holdout_internal")
+        self.assertIn("Plant P1 development", drawing["note"])
 
     def test_sealed_upload_is_refused_before_job_creation(self):
         with patch.object(infer, "rows", return_value=[{

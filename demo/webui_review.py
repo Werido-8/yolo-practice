@@ -99,14 +99,26 @@ def export_dataset(root, output, names):
     (output / "images").mkdir()
     (output / "labels").mkdir()
     records = [(path.stem, read_json(path)) for path in sorted((root / "reviews").glob("*.json"))]
-    holdout = {r["source"]["source_group"] for _, r in records
-               if r["source"].get("split") in {"holdout_internal", "internal_val", "val", "test"}}
+    registered = {}
+    for _, record in records:
+        source = record["source"]
+        family = source["source_group"]
+        split = source.get("split")
+        if (source.get("dataset_role") == "development_plant_p1"
+                or split in {"holdout_internal", "internal_val", "val", "test"}):
+            registered[family] = "holdout_internal"
+        elif split in {"train", "train_candidate"}:
+            # Holdout takes precedence if a registry contains conflicting assignments.
+            registered.setdefault(family, "train")
     drawings = []
     for key, record in records:
         source = record["source"]
         family = source["source_group"]
-        group_bucket = int(hashlib.sha256(family.encode()).hexdigest()[:8], 16) % 5
-        split = "holdout_internal" if family in holdout or group_bucket == 0 else "train"
+        split = registered.get(family)
+        if split is None:
+            group_bucket = int(hashlib.sha256(family.encode()).hexdigest()[:8], 16) % 5
+            split = "holdout_internal" if group_bucket == 0 else "train"
+        plant = source.get("dataset_role") == "development_plant_p1"
         image = output / "images" / f"{key}.png"
         labels = output / "labels" / f"{key}.txt"
         shutil.copyfile(root / "jobs" / record["image_job"] / "analysis" / "original.png", image)
@@ -117,7 +129,8 @@ def export_dataset(root, output, names):
             "page": source["page"], "family": family, "split": split,
             "width": source["width_px"], "height": source["height_px"],
             "counts": dict(Counter(box["class"] for box in record["final_boxes"])),
-            "note": "", "image": f"images/{image.name}", "labels": f"labels/{labels.name}",
+            "note": "Plant P1 development review. Holdout only." if plant else "",
+            "image": f"images/{image.name}", "labels": f"labels/{labels.name}",
             "image_sha256": sha256(image), "labels_sha256": sha256(labels),
         })
     manifest = {"schema_version": 1, "round": "webui_review", "training_names": names,

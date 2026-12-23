@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from . import infer
 from .dataset import rows
 from .device_expansion import EXPANDED_NAMES
+from .labels import NAMES
 from .webui_review import (
     apply_actions, export_dataset, initial_review, label_text, read_json, timestamp_actions, write_json,
 )
@@ -27,7 +28,9 @@ DATA = Path("webui_data")
 R6 = Path("data/original_labels/r6")
 PROFILE = Path("runs/core_classes_r6/device_profile.json")
 STATIC = Path(__file__).with_name("webui_static")
-Model = Literal["baseline", "r6"]
+Model = Literal["cli", "baseline", "r6"]
+DEFAULT_MODEL = "cli"
+EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
 MAX_UPLOAD = 100 * 1024 * 1024
 
 
@@ -135,7 +138,8 @@ def create_app(root=DATA):
             args = argparse.Namespace(
                 drawing=drawing if kind == "drawing" else None, pdf=source if kind == "pdf" else None,
                 image=source if kind == "image" else None, plant_p1_development=kind == "plant",
-                final=False, output=output, weights=Path("runs/device_expansion/weights/best.pt"),
+                final=False, output=output,
+                weights=EXPANDED_WEIGHTS if model == "baseline" else infer.DEFAULT_WEIGHTS,
                 device_profile=PROFILE if model == "r6" else None,
                 slanted=model == "r6", r6_topology=model == "r6",
                 conf=0.25, page=page, dpi=dpi, clip=None, line_mode="auto", save_original=True,
@@ -197,16 +201,19 @@ def create_app(root=DATA):
 
     @app.get("/api/catalog")
     def metadata():
-        models = {"baseline": {"label": "Five-class baseline", "classes": EXPANDED_NAMES}}
+        models = {
+            "cli": {"label": "Three-class CLI baseline", "classes": NAMES},
+            "baseline": {"label": "Five-class expansion", "classes": EXPANDED_NAMES},
+        }
         r6_classes = []
         if PROFILE.is_file():
             profile = read_json(PROFILE)
             r6_classes = [item["name"] for item in profile["classes"] if item.get("status") != "unlearned"]
         models["r6"] = {"label": "R6 · 实验", "classes": r6_classes, "available": PROFILE.is_file()}
-        return {"classes": classes, "models": models}
+        return {"classes": classes, "models": models, "default_model": DEFAULT_MODEL}
 
     @app.post("/api/upload", status_code=202)
-    def upload(file: UploadFile = File(), model: Model = Form("baseline"),
+    def upload(file: UploadFile = File(), model: Model = Form(DEFAULT_MODEL),
                page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600)):
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
@@ -230,7 +237,7 @@ def create_app(root=DATA):
         return queue(folder, model, source, page, dpi, "pdf" if suffix == ".pdf" else "image")
 
     @app.post("/api/plant-p1", status_code=202)
-    def plant(model: Model = Form("baseline"), dpi: int = Form(200, ge=36, le=600)):
+    def plant(model: Model = Form(DEFAULT_MODEL), dpi: int = Form(200, ge=36, le=600)):
         return queue(allocate(), model, dpi=dpi, kind="plant")
 
     @app.get("/api/pending")
@@ -242,7 +249,7 @@ def create_app(root=DATA):
         return [{**item, "status": statuses.get(str(item["id"]), "pending")} for item in pending_items()]
 
     @app.post("/api/pending/{item_id}", status_code=202)
-    def open_pending(item_id: int, model: Model = Form("baseline")):
+    def open_pending(item_id: int, model: Model = Form(DEFAULT_MODEL)):
         item = next((item for item in pending_items() if item["id"] == item_id), None)
         if item is None:
             raise HTTPException(404, "Pending item not found")

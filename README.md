@@ -54,14 +54,19 @@ if (-not (Test-Path data/manifest.csv)) {
 .venv/Scripts/python.exe -m demo.webui
 ```
 
-页面可上传 PDF、PNG 和 JPG。PDF 使用物理页码，默认 200 DPI。五类模型使用
-`runs/device_expansion/weights/best.pt`，与 CLI 显式指定此权重时使用相同的识别参数。
+页面可上传 PDF、PNG 和 JPG。PDF 使用物理页码，默认 200 DPI。页面与 CLI 默认使用
+`runs/baseline/weights/best.pt`，识别断路器、隔离器和变压器。五类扩展模型使用
+`runs/device_expansion/weights/best.pt`，增加发电机和接地开关，等同于 CLI 显式指定该权重。
 R6 实验模型使用 `runs/core_classes_r6/device_profile.json` 和斜线、R6 拓扑选项。
 Plant P1 通过页面上的专用入口打开，普通上传仍执行封存检查。
 
+```powershell
+.venv/Scripts/python.exe -m demo.infer development --pdf drawing.pdf --page 57 --dpi 200 --output outputs/webui_parity
+```
+
 框的确认、改类、删除、新增和撤销可保存至本机 `webui_data/`。页面可导出原始拓扑 JSON、
 当前可见图层的 SVG 叠加图，以及已保存的 YOLO 标签。框的复核修改用于标签导出，拓扑仍对应原始分析。
-批量导出需要新目录，清单记录类别编号和来源组，同一来源组只进入一个集合。
+批量导出需要新目录。清单保留来源组已登记的划分，未登记时按组分配。Plant P1 复核记录带有说明并仅进入留出集。
 
 ```powershell
 .venv/Scripts/python.exe -m demo.webui export --output webui_data/export_reviewed

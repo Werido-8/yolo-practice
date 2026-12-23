@@ -655,7 +655,8 @@ window.addEventListener("beforeunload", event => {
 handle(async () => {
   state.meta = await api("/api/catalog");
   options($("model"), Object.entries(state.meta.models).map(([key, model]) => [key, model.label]));
-  $("model").options[1].disabled = state.meta.models.r6.available === false;
+  $("model").querySelector('option[value="r6"]').disabled = state.meta.models.r6.available === false;
+  $("model").value = state.meta.default_model;
   const classes = Object.keys(state.meta.classes).map(name => [name, classLabel(name)]);
   options($("class-filter"), [["", "All classes"], ...classes]);
   options($("new-class"), classes);
