@@ -29,7 +29,7 @@ R6 = Path("data/original_labels/r6")
 PROFILE = Path("runs/core_classes_r6/device_profile.json")
 STATIC = Path(__file__).with_name("webui_static")
 Model = Literal["cli", "baseline", "r6"]
-DEFAULT_MODEL = "cli"
+DEFAULT_MODEL = "baseline"
 EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
 MAX_UPLOAD = 100 * 1024 * 1024
 
@@ -202,8 +202,8 @@ def create_app(root=DATA):
     @app.get("/api/catalog")
     def metadata():
         models = {
+            "baseline": {"label": "五类基线 (device_expansion)", "classes": EXPANDED_NAMES},
             "cli": {"label": "Three-class CLI baseline", "classes": NAMES},
-            "baseline": {"label": "Five-class expansion", "classes": EXPANDED_NAMES},
         }
         r6_classes = []
         if PROFILE.is_file():

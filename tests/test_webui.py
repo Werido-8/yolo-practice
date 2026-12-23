@@ -26,8 +26,8 @@ class WebUI(unittest.TestCase):
             {"drawing_id": "external_test", "sha256": "a" * 64, "source": ""},
         ]))
 
-    def recognize(self, args):
-        self.assertEqual(args.weights, infer.DEFAULT_WEIGHTS)
+    def recognize(self, args, weights=Path("runs/device_expansion/weights/best.pt")):
+        self.assertEqual(args.weights, weights)
         self.assertEqual((args.conf, args.dpi, args.page), (.25, 200, 1))
         devices = [
             {"id": "d1", "class_id": 0, "class": "circuit_breaker", "bbox_px": [5, 5, 15, 20],
@@ -46,8 +46,9 @@ class WebUI(unittest.TestCase):
         write_json(args.output / "topology.json", result)
         return result
 
-    def upload(self):
-        response = self.client.post("/api/upload", files={"file": ("fixture.png", self.png.read_bytes())})
+    def upload(self, model=None):
+        data = {"model": model} if model else {}
+        response = self.client.post("/api/upload", data=data, files={"file": ("fixture.png", self.png.read_bytes())})
         self.assertEqual(response.status_code, 202, response.text)
         path = "/api/jobs/" + response.json()["id"]
         cutoff = time.monotonic() + 5
@@ -64,9 +65,9 @@ class WebUI(unittest.TestCase):
             self.assertEqual(job["status"], "done", job)
             catalog_response = self.client.get("/api/catalog").json()
             self.assertEqual(job["model"], catalog_response["default_model"])
+            self.assertEqual(job["model"], "baseline")
             self.assertEqual(catalog_response["models"][job["model"]]["classes"],
-                             ["circuit_breaker", "disconnector", "transformer"])
-            self.assertEqual(len(catalog_response["models"]["baseline"]["classes"]), 5)
+                             ["circuit_breaker", "disconnector", "transformer", "generator", "earthing_switch"])
             analysis = self.client.get(path + "/analysis").json()
             topology = self.client.get(path + "/files/topology.json").json()
             self.assertEqual(analysis["topology"], topology)
@@ -103,6 +104,11 @@ class WebUI(unittest.TestCase):
             self.assertEqual((destination / drawing["labels"]).read_text().splitlines(), expected)
             self.assertEqual(drawing["family"], reviewed["source"]["source_group"])
             self.assertEqual(drawing["source_sha256"], reviewed["source"]["sha256"])
+
+    def test_three_class_cli_checkpoint_can_be_selected(self):
+        with patch.object(infer, "infer", side_effect=lambda args: self.recognize(args, infer.DEFAULT_WEIGHTS)):
+            _, job = self.upload(model="cli")
+        self.assertEqual((job["status"], job["model"]), ("done", "cli"))
 
     def test_failed_analysis_reports_reason(self):
         with patch.object(infer, "infer", side_effect=ValueError("Sample decode failure")):
