@@ -22,8 +22,10 @@ from . import infer
 from .dataset import rows
 from .device_expansion import EXPANDED_NAMES
 from .labels import NAMES
+from .webui_package import BASE_MANIFESTS, export_package, learning_records, merge_package, textbook_group
 from .webui_review import (
-    apply_actions, export_dataset, initial_review, label_text, read_json, timestamp_actions, write_json,
+    DEFERRED_CLASSES, apply_actions, export_dataset, initial_review, label_text, read_json,
+    review_view, timestamp_actions, write_json,
 )
 
 DATA = Path("webui_data")
@@ -41,7 +43,7 @@ CLASS_NAMES_ZH = {
     "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
     "fuse": "熔断器", "current_transformer": "电流互感器", "voltage_transformer": "电压互感器",
     "reactor": "电抗器", "capacitor": "电容器", "motor": "电动机", "load_switch": "负荷开关",
-    "unknown": "未知类别",
+    "unknown": "无法确认",
 }
 PROGRESS_ZH = {
     "Reading source": "正在读取图纸",
@@ -96,7 +98,7 @@ def catalog():
             if reference not in entry["references"]:
                 entry["references"].append(reference)
     entries.setdefault("unknown", {"en": "unknown", "zh": CLASS_NAMES_ZH["unknown"], "references": []})
-    return entries
+    return {key: {**entry, "deferred": key in DEFERRED_CLASSES} for key, entry in entries.items()}
 
 
 def r6_drawings():
@@ -106,7 +108,18 @@ def r6_drawings():
 
 def pending_items():
     path = R6 / "pending_review.csv"
-    return [{"id": i, **row} for i, row in enumerate(csv_rows(path))] if path.is_file() else []
+    if not path.is_file():
+        return []
+    items = []
+    for i, row in enumerate(csv_rows(path)):
+        candidates = [name.strip() for name in row["candidate_class"].split("|")]
+        reasons = []
+        if len(candidates) > 1:
+            reasons.append("class_conflict")
+        if DEFERRED_CLASSES.intersection(candidates):
+            reasons.append("deferred_class_candidate")
+        items.append({"id": i, **row, "candidate_classes": candidates, "queue_reasons": reasons})
+    return items
 
 
 def pending_source(drawing_id):
@@ -127,13 +140,22 @@ def source_group(digest, page, drawing=None):
     for entry in r6_drawings():
         if entry["image_sha256"] == digest:
             return entry["family"], entry["split"]
+    base_drawings = [entry for manifest in BASE_MANIFESTS if manifest.is_file()
+                     for entry in read_json(manifest)["drawings"]]
+    for entry in base_drawings:
+        if entry["source_sha256"] == digest and str(entry["page"]) == str(page):
+            return entry["family"], entry["split"]
+    textbook = textbook_group(digest, page)
+    if textbook:
+        # Registered pages keep their own split, even when the family also has training pages.
+        return textbook
     matches = [row for row in rows() if row["sha256"] == digest]
     if drawing is not None:
         exact = next((row for row in matches if row["drawing_id"] == drawing), None)
     else:
         exact = next((row for row in matches if row["page"] == str(page)), None)
-    row = exact or next(iter(matches), {})
-    return row.get("document_group") or f"source:{digest}", row.get("split", "")
+    row = exact or {}
+    return row.get("drawing_family") or row.get("document_group") or f"source:{digest}", row.get("split", "")
 
 
 class Action(BaseModel):
@@ -147,6 +169,13 @@ class Action(BaseModel):
 class SaveReview(BaseModel):
     revision: int = Field(ge=0)
     actions: list[Action]
+
+
+class BatchConfirm(BaseModel):
+    revision: int = Field(ge=0)
+    class_name: str = Field(alias="class")
+    min_confidence: float = Field(ge=0, le=1)
+    actions: list[Action] = Field(default_factory=list)
 
 
 def create_app(root=DATA):
@@ -200,6 +229,8 @@ def create_app(root=DATA):
             result = infer.infer(args)
             info = result["source"]
             family, split = source_group(info["sha256"], info["page"], drawing)
+            if info.get("dataset_role") == "development_plant_p1" and not source_info:
+                family, split = "development_plant_p1", "holdout_internal"
             if source_info:
                 family, split = source_info["family"], source_info["split"]
             raster_hash = infer.sha256(output / "original.png")
@@ -251,6 +282,10 @@ def create_app(root=DATA):
             return path, read_json(path)
         result = read_json(folder / "analysis" / "topology.json")
         return path, initial_review(job["review_source"], result["devices"], folder.name)
+
+    def render_review(record):
+        original = root / "jobs" / record["image_job"] / "analysis" / "topology.json"
+        return review_view(record, read_json(original))
 
     @app.get("/")
     def index():
@@ -327,11 +362,10 @@ def create_app(root=DATA):
         folder, job = get_job(job_id, ready=True)
         with lock:
             _, record = get_review(folder, job)
-        return {"topology": read_json(folder / "analysis" / "topology.json"), "review": record,
+        return {"topology": read_json(folder / "analysis" / "topology.json"), "review": render_review(record),
                 "model": job["model"], "pending_id": job["pending_id"]}
 
-    @app.put("/api/jobs/{job_id}/review")
-    def save(job_id: UUID, edit: SaveReview):
+    def save_review(job_id, edit, batch=False):
         folder, job = get_job(job_id, ready=True)
         with lock:
             path, record = get_review(folder, job)
@@ -339,11 +373,45 @@ def create_app(root=DATA):
                 raise HTTPException(409, "核对记录已更新，请重新打开解析结果再保存。")
             actions = [action.model_dump(by_alias=True, exclude_none=True) for action in edit.actions]
             try:
-                updated = apply_actions(record, timestamp_actions(actions, job["pending_id"]), names)
+                if batch:
+                    if edit.class_name not in names or edit.class_name == "unknown":
+                        raise ValueError("Invalid class for batch confirmation")
+                    edited = apply_actions(record, actions, names) if actions else record
+                    confirmed = [
+                        box["id"] for box in edited["final_boxes"]
+                        if box["class"] == edit.class_name and not box.get("review_status")
+                        and box.get("confidence") is not None and box["confidence"] >= edit.min_confidence
+                    ]
+                    actions.extend({"kind": "confirm", "id": key} for key in confirmed)
+                    if not actions:
+                        return {"review": render_review(record), "confirmed_ids": []}
+                updated = apply_actions(record, timestamp_actions(actions, job["pending_id"], job["model"]), names)
             except (KeyError, TypeError, ValueError) as error:
                 raise HTTPException(422, "无法应用核对操作，请检查所选设备和标注框。") from error
             write_json(path, updated)
-        return updated
+        view = render_review(updated)
+        return {"review": view, "confirmed_ids": confirmed} if batch else view
+
+    @app.put("/api/jobs/{job_id}/review")
+    def save(job_id: UUID, edit: SaveReview):
+        return save_review(job_id, edit)
+
+    @app.post("/api/jobs/{job_id}/batch-confirm")
+    def batch_confirm(job_id: UUID, edit: BatchConfirm):
+        return save_review(job_id, edit, batch=True)
+
+    @app.post("/api/exports", status_code=201)
+    def package():
+        with lock:
+            try:
+                return export_package(root, classes)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
+
+    @app.get("/api/learning-records")
+    def learning():
+        with lock:
+            return learning_records(root)
 
     @app.get("/api/jobs/{job_id}/files/{name}")
     def files(job_id: UUID, name: Literal["original.png", "topology.png", "topology.json",
@@ -370,12 +438,22 @@ def main():
     commands = parser.add_subparsers(dest="command")
     export = commands.add_parser("export", help="Export saved reviewed images and labels")
     export.add_argument("--output", type=Path, required=True)
+    commands.add_parser("export-package", help="Zip all saved reviews")
+    merge = commands.add_parser("merge", help="Prepare the next-round data directory without training")
+    merge.add_argument("--package", type=Path, required=True)
+    merge.add_argument("--output", type=Path, required=True)
+    merge.add_argument("--base", type=Path, action="append", help="Base manifest, repeatable")
     args = parser.parse_args()
     if args.command == "export":
         classes = catalog()
         manifest = export_dataset(DATA, args.output, list(classes),
                                   class_names_zh={key: entry["zh"] for key, entry in classes.items()})
         print(f"Exported {len(manifest['drawings'])} reviewed images to {args.output}")
+    elif args.command == "export-package":
+        print(export_package(DATA, catalog())["path"])
+    elif args.command == "merge":
+        manifest = merge_package(args.package, args.output, args.base or BASE_MANIFESTS)
+        print(f"Merged {len(manifest['drawings'])} drawings into {args.output}")
     else:
         import uvicorn
 

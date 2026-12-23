@@ -73,6 +73,17 @@ YOLO 标签使用标签类别表的目录编号，支持导出模型类别以外
 .venv/Scripts/python.exe -m demo.webui export --output webui_data/export_reviewed
 ```
 
+在页面批量确认时，可按类别和最低置信度保存对应的复核动作。导出复核包会把已保存的图像、YOLO 标签、逐条操作记录和分类统计写入 `webui_data/exports/`。
+
+```powershell
+$package = .venv/Scripts/python.exe -m demo.webui export-package
+.venv/Scripts/python.exe -m demo.webui merge --package $package --output webui_data/next_round
+```
+
+合并命令默认读取核心类别和 R6 整图清单，也可重复传入 `--base` 指定其他清单。它生成下一轮整图清单与标签，并按来源组分开存放训练集和开发留出集。训练图族进入训练集，厂站 P1 只进入开发留出集，封存测试图纸仍被拒绝；已登记的评估页即使所属图族有训练页，也只进入开发留出集。同一页已在基础清单中有原始标注时，只有复核完成（无剩余待确认框）的记录才替换原始标注，未完成的记录列入清单的 `held_reviews`，不会重复放入同一页。清单记录每张复核图的进度和无法确认的实例数。标签保留尚待复核的预测框，训练准备时可依据进度筛选；“无法确认”框仅保留在复核包和统计中。该命令只生成数据。
+
+学习记录从本机 R5、R6 训练产物读取。后续训练可在 `runs/review_rounds/` 按轮次写入 JSON 记录，包含 `round`、`used_review_revisions`（实际使用的复核 ID 到版本号）、`instances`（逐类真实训练整图实例数）和 `holdout`（留出集到逐类 `tp`、`fp`、`fn`）。合并清单提供候选版本号，训练记录只填实际使用的版本。
+
 命令行也支持直接分析 PNG 和 JPG。
 
 ```powershell

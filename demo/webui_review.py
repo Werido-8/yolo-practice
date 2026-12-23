@@ -10,6 +10,61 @@ from uuid import uuid4
 from .dataset import sha256
 from .r6_data import yolo_text
 
+DEFERRED_CLASSES = {"load_switch", "motor"}
+LOW_CONFIDENCE = 0.50
+OVERLAP_IOU = 0.25
+QUEUE_REASONS = ("low_confidence", "class_conflict", "overlap", "deferred_class_candidate")
+
+
+def box_iou(a, b):
+    x0, y0, x1, y1 = a
+    u0, v0, u1, v1 = b
+    intersection = max(0, min(x1, u1) - max(x0, u0)) * max(0, min(y1, v1) - max(y0, v0))
+    union = (x1 - x0) * (y1 - y0) + (u1 - u0) * (v1 - v0) - intersection
+    return intersection / union if union > 0 else 0
+
+
+def review_view(record, topology):
+    boxes = record["final_boxes"]
+    current = {box["id"]: box["class"] for box in boxes}
+    original = {box["id"]: box["class"] for box in record["original_predictions"]}
+    conflicts = {
+        key for conflict in topology.get("conflicts", [])
+        if conflict.get("reason") == "overlapping_device_classes"
+        and all(other in current and current[other] == original.get(other)
+                for other in conflict.get("device_ids", []))
+        for key in conflict.get("device_ids", [])
+    }
+    queue = []
+    for box in boxes:
+        if box.get("review_status") or box.get("confidence") is None:
+            continue
+        confidence = box["confidence"]
+        overlap = False
+        conflict = box["id"] in conflicts
+        for other in boxes:
+            if other["id"] == box["id"]:
+                continue
+            iou = box_iou(box["bbox_px"], other["bbox_px"])
+            overlap |= iou >= OVERLAP_IOU
+            conflict |= iou >= 0.50 and box["class"] != other["class"]
+        reasons = [
+            reason for reason, applies in zip(QUEUE_REASONS, (
+                confidence < LOW_CONFIDENCE, conflict, overlap, box["class"] in DEFERRED_CLASSES,
+            )) if applies
+        ]
+        queue.append({"id": box["id"], "class": box["class"], "confidence": confidence,
+                      "reasons": reasons})
+    queue.sort(key=lambda item: (
+        tuple(reason not in item["reasons"] for reason in QUEUE_REASONS),
+        item["confidence"], item["id"],
+    ))
+    deleted = len(original.keys() - current.keys())
+    total = len(boxes) + deleted
+    return {**record, "queue": queue, "progress": {
+        "reviewed": total - len(queue), "remaining": len(queue), "total": total,
+    }}
+
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -75,7 +130,7 @@ def apply_actions(record, incoming, classes):
             "revision": record["revision"] + 1}
 
 
-def timestamp_actions(actions, pending_id):
+def timestamp_actions(actions, pending_id, model=None):
     timestamp = datetime.now(timezone.utc).isoformat()
     result = []
     for action in actions:
@@ -83,7 +138,7 @@ def timestamp_actions(actions, pending_id):
             raise ValueError("Pending item does not match this drawing")
         if action["kind"] == "unresolved" and pending_id is None:
             raise ValueError("There is no pending item on this drawing")
-        result.append({**action, "timestamp": timestamp})
+        result.append({**action, "timestamp": timestamp, **({"model": model} if model else {})})
     return result
 
 
@@ -93,12 +148,13 @@ def label_text(record, names):
     return yolo_text(boxes, source["width_px"], source["height_px"])
 
 
-def export_dataset(root, output, names, *, class_names_zh=None):
+def export_dataset(root, output, names, *, class_names_zh=None, records=None):
     """Create an R6-shaped manifest with a consistent split for each source group."""
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
     (output / "labels").mkdir()
-    records = [(path.stem, read_json(path)) for path in sorted((root / "reviews").glob("*.json"))]
+    if records is None:
+        records = [(path.stem, read_json(path)) for path in sorted((root / "reviews").glob("*.json"))]
     registered = {}
     for _, record in records:
         source = record["source"]
@@ -122,7 +178,7 @@ def export_dataset(root, output, names, *, class_names_zh=None):
         image = output / "images" / f"{key}.png"
         labels = output / "labels" / f"{key}.txt"
         shutil.copyfile(root / "jobs" / record["image_job"] / "analysis" / "original.png", image)
-        labels.write_text(label_text(record, names), encoding="ascii")
+        labels.write_bytes(label_text(record, names).encode("ascii"))
         drawings.append({
             "drawing_id": key, "origin": "webui_review", "source": source["drawing_id"],
             "source_file": source["path"], "source_sha256": source["sha256"], "url": "",
@@ -130,6 +186,7 @@ def export_dataset(root, output, names, *, class_names_zh=None):
             "width": source["width_px"], "height": source["height_px"],
             "counts": dict(Counter(box["class"] for box in record["final_boxes"])),
             "note": "Plant P1 development review. Holdout only." if plant else "",
+            "dataset_role": source.get("dataset_role"),
             "image": f"images/{image.name}", "labels": f"labels/{labels.name}",
             "image_sha256": sha256(image), "labels_sha256": sha256(labels),
         })
