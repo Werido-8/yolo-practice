@@ -1,9 +1,14 @@
 from collections import Counter
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from demo.eval_test_s2 import core_box, merge_arrester_earth, references, visual_names
+from demo.dataset import sha256
+from demo.eval_test_s2 import answer_tables, core_box, merge_arrester_earth, references, visual_names
 from demo.r7_training import NAMES
 
 SA, E, CB = NAMES.index("surge_arrester"), NAMES.index("earth"), NAMES.index("circuit_breaker")
@@ -59,6 +64,23 @@ class TestS2ConversionTest(unittest.TestCase):
         self.assertEqual(converted[0], (CB, 40, 40, 60, 60))
         self.assertEqual(log["c1_breaker_replaced_by_core"], 1)
         self.assertEqual(log["c2_arrester_without_earth"], 1)
+
+    def test_answer_tables_come_from_the_sealed_registry_by_id(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / "a.bin", root / "b.bin"
+            first.write_bytes(b"synthetic class table")
+            second.write_bytes(b"synthetic instance table")
+            registry = [{"drawing_id": f"sealed_fixture_{i}", "split": "sealed", "annotation": "test_s2",
+                         "source": str(path), "sha256": sha256(path)} for i, path in enumerate((first, second))]
+            config = root / "tables.json"
+            config.write_text(json.dumps({"class_table": {"drawing_id": "sealed_fixture_0", "freeze_key": "k0"},
+                                          "instance_table": {"drawing_id": "sealed_fixture_1", "freeze_key": "k1"}}))
+            record = {"k0": sha256(first), "k1": sha256(second)}
+            with patch("demo.eval_test_s2.rows", return_value=registry):
+                self.assertEqual(answer_tables(record, config), [first, second])
+                with self.assertRaises(ValueError):
+                    answer_tables({**record, "k1": "0" * 64}, config)
 
 
 if __name__ == "__main__":

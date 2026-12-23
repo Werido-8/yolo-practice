@@ -5,7 +5,7 @@ CSVs, and is applied mechanically. Every class is reported both raw and converte
 stress test, never a real-drawing acceptance result.
 
 Conversion, applied in this order:
-  C1 withdrawable breaker: a breaker answer whose instances.csv row has a complete alt_core_* box is replaced
+  C1 withdrawable breaker: a breaker answer whose instance-table row has a complete alt_core_* box is replaced
      by that core box (crossed contact and blade only); our convention does not label plug contacts.
   C2 arrester earth: our arrester box includes its own earth mark. A ground answer lying on the arrester's
      long axis (centre offset <= half the wider box, overlap or gap <= 2 x arrester length, nearest first,
@@ -36,6 +36,9 @@ from .r7_training import DEFERRED_CLASS_IDS, NAMES, SYNTHETIC_NAME_MAP, trim_lea
 
 FREEZE = ROOT / "test_s2_freeze.json"
 RUN_LOCK = ROOT / "test_s2_run.json"
+# Local, ignored: names the two answer-side tables by their sealed-manifest drawing_id and by the key of their
+# digest in the freeze record, so no Test-S2 file name appears in committed code.
+ANSWER_TABLES = ROOT / "test_s2_answer_tables.json"
 ROLE = "test_s2"
 CENTER_KEYS = (("alt_core_cx", "alt_core_cy", "alt_core_width", "alt_core_height"),
                ("alt_core_cx", "alt_core_cy", "alt_core_w", "alt_core_h"))
@@ -187,7 +190,24 @@ def sealed_files(freeze_cases):
         if (image["sha256"], labels["sha256"]) != (case["image_sha256"], case["labels_sha256"]):
             raise ValueError("Test-S2 hashes differ between the seal and the freeze record")
         cases.append((case["case_id"], Path(image["source"]), Path(labels["source"])))
-    return cases, Path(by_name["class_mapping.csv"]["source"]), Path(by_name["instances.csv"]["source"])
+    return cases
+
+
+def answer_tables(record, config=ANSWER_TABLES):
+    """The class table and instance table, found by sealed-manifest ID from the local config and checked against
+    the pre-freeze record."""
+    tables = json.loads(config.read_text(encoding="utf-8"))
+    sealed = {row["drawing_id"]: row for row in rows()
+              if row.get("split") == "sealed" and row.get("annotation") == ROLE}
+    paths = []
+    for kind in ("class_table", "instance_table"):
+        entry = tables[kind]
+        row = sealed[entry["drawing_id"]]
+        path = Path(row["source"])
+        if sha256(path) != row["sha256"] or row["sha256"] != record[entry["freeze_key"]]:
+            raise ValueError("Test-S2 answer tables differ from the seal or the freeze record")
+        paths.append(path)
+    return paths
 
 
 def read_rows(path):
@@ -206,12 +226,11 @@ def main():
     freeze = check_freeze(args.freeze_record, args.candidate_profile)
     record = json.loads(FREEZE.read_text(encoding="utf-8"))
     verify_receipt(FREEZE)
-    cases, mapping_path, instances_path = sealed_files(record["cases"])
-    if (sha256(mapping_path), sha256(instances_path)) != (record["class_mapping_sha256"], record["instances_sha256"]):
-        raise ValueError("Test-S2 answer files differ from the freeze record")
+    cases = sealed_files(record["cases"])
+    class_table, instance_table = answer_tables(record)
     write_json(RUN_LOCK, {"freeze": freeze, "rule_sha256": sha256(Path(__file__)), "output": args.output.as_posix()})
-    visual_to_id = visual_names(read_rows(mapping_path))
-    instances = read_rows(instances_path)
+    visual_to_id = visual_names(read_rows(class_table))
+    instances = read_rows(instance_table)
     five_path, five_names, _ = WEIGHTS["five_class"]
     models = {"five_class": (five_path, five_names, {"imgsz": 512})}
     for name, profile in (("r6", R6_PROFILE), ("r7", args.candidate_profile)):
