@@ -33,6 +33,7 @@ STATIC = Path(__file__).with_name("webui_static")
 Model = Literal["cli", "baseline", "r6"]
 DEFAULT_MODEL = "baseline"
 EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
+BASELINE_CLASSES = {"baseline": EXPANDED_NAMES, "cli": NAMES}
 MAX_UPLOAD = 100 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
 CLASS_NAMES_ZH = {
@@ -190,6 +191,7 @@ def create_app(root=DATA):
                 image=source if kind == "image" else None, plant_p1_development=kind == "plant",
                 final=False, output=output,
                 weights=EXPANDED_WEIGHTS if model == "baseline" else infer.DEFAULT_WEIGHTS,
+                expected_class_names=BASELINE_CLASSES.get(model),
                 device_profile=PROFILE if model == "r6" else None,
                 slanted=model == "r6", r6_topology=model == "r6",
                 conf=0.25, page=page, dpi=dpi, clip=None, line_mode="auto", save_original=True,
@@ -257,13 +259,13 @@ def create_app(root=DATA):
     @app.get("/api/catalog")
     def metadata():
         models = {
-            "baseline": {"label": "五类基线（device_expansion）", "classes": EXPANDED_NAMES},
-            "cli": {"label": "三类基线（命令行默认）", "classes": NAMES},
+            "baseline": {"label": "五类基线（device_expansion）", "classes": BASELINE_CLASSES["baseline"]},
+            "cli": {"label": "三类基线（命令行默认）", "classes": BASELINE_CLASSES["cli"]},
         }
         r6_classes = []
         if PROFILE.is_file():
             profile = read_json(PROFILE)
-            r6_classes = [item["name"] for item in profile["classes"] if item.get("status") != "unlearned"]
+            r6_classes, _ = infer.profile_detection(PROFILE, profile["classes"])
         models["r6"] = {"label": "R6 · 实验", "classes": r6_classes, "available": PROFILE.is_file()}
         return {"classes": classes, "models": models, "default_model": DEFAULT_MODEL}
 
@@ -344,8 +346,12 @@ def create_app(root=DATA):
         return updated
 
     @app.get("/api/jobs/{job_id}/files/{name}")
-    def files(job_id: UUID, name: Literal["original.png", "topology.png", "topology.json", "labels.txt"]):
+    def files(job_id: UUID, name: Literal["original.png", "topology.png", "topology.json",
+                                        "labels.txt", "label-classes.json"]):
         folder, job = get_job(job_id, ready=True)
+        if name == "label-classes.json":
+            return JSONResponse([{"id": index, **entry} for index, entry in enumerate(classes.values())],
+                                headers={"Content-Disposition": 'attachment; filename="label-classes.json"'})
         if name == "labels.txt":
             with lock:
                 path, record = get_review(folder, job)

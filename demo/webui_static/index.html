@@ -49,7 +49,8 @@
           <span id="dimensions"></span>
           <a id="json-export" download>拓扑 JSON</a>
           <button id="overlay-export" type="button">叠加图 SVG</button>
-          <a id="labels-export" download>YOLO 标签</a>
+          <a id="labels-export" download>核对后 YOLO 标签</a>
+          <a id="label-classes-export" download>标签类别表</a>
         </div>
       </section>
       <aside aria-label="核对侧栏">
@@ -62,16 +63,20 @@
           <button id="unresolved" type="button" lang="zh">无法确认</button>
         </div>
         <section>
+          <h2>模型识别统计 <span id="prediction-total"></span></h2>
+          <ul id="prediction-counts" class="list"></ul>
+        </section>
+        <section>
           <h2>选中项</h2>
           <div id="detail">请选择设备框、端口、线段、交点或网络。</div>
         </section>
         <section>
-          <h2>设备 <span id="device-total"></span></h2>
+          <h2>核对设备 <span id="device-total"></span></h2>
           <div class="filters">
-            <label>类别 <select id="class-filter"></select></label>
+            <label>核对类别 <select id="class-filter"></select></label>
             <label>最低置信度 <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
           </div>
-          <ul id="counts" class="list"></ul>
+          <details><summary>核对类别统计</summary><ul id="counts" class="list"></ul></details>
         </section>
         <section>
           <h2>待确认 <span id="confirm-total"></span></h2>

@@ -250,7 +250,8 @@ def infer(args):
     height, width = image.shape[:2]
     device_profile = getattr(args, "device_profile", None)
     weights, classes = read_device_profile(device_profile) if device_profile else (args.weights, None)
-    class_names, settings = profile_detection(device_profile, classes) if device_profile else (None, {})
+    class_names, settings = (profile_detection(device_profile, classes) if device_profile else
+                             (getattr(args, "expected_class_names", None), {}))
     weights_hash = sha256(weights)
     devices, conflicts, tiles = detection(image, weights, args.conf, class_names, **settings)
     suppressed = []

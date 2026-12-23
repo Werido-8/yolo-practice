@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const viewer = $("viewer");
 const namespace = "http://www.w3.org/2000/svg";
 const state = {
-  meta: null, job: null, topology: null, review: null, changes: [], selection: null,
+  meta: null, job: null, model: null, topology: null, review: null, changes: [], selection: null,
   pending: [], pendingId: null, boxes: [], statuses: {}, undoDepth: 0, indexes: {},
   addMode: false, pointer: null, view: null, bypassClick: false, saving: false,
 };
@@ -46,6 +46,21 @@ function classLabel(name) {
   return name.split("|").map(key => state.meta.classes[key.trim()]?.zh || "未知类别").join(" / ");
 }
 
+function reviewClassOptions(select, all = false) {
+  const previous = select.value;
+  const modelClasses = state.meta.models[state.model || state.meta.default_model].classes;
+  const otherClasses = Object.keys(state.meta.classes).filter(name => !modelClasses.includes(name));
+  select.replaceChildren(...(all ? [new Option("全部类别", "")] : []));
+  for (const [title, names] of [["模型类别", modelClasses], ["其他核对类别", otherClasses]]) {
+    if (!names.length) continue;
+    const group = html("optgroup");
+    group.label = title;
+    options(group, names.map(name => [name, classLabel(name)]));
+    select.append(group);
+  }
+  if ([...select.options].some(option => option.value === previous)) select.value = previous;
+}
+
 const resultLabels = {
   confirmed: "已确认", changed: "已改类别", added: "已补框",
   candidate: "候选", uncertain: "待确认", unconnected: "未连接", disconnected: "不连通",
@@ -85,11 +100,13 @@ async function openJob(id) {
   const data = await api("/api/jobs/" + id + "/analysis");
   if (state.job !== id) return;
   state.topology = data.topology;
+  state.model = data.model;
   state.review = data.review;
   state.pendingId = data.pending_id;
   const topology = state.topology;
   state.indexes = {
     devices: new Map(topology.devices.map(item => [item.id, item])),
+    originalBoxes: new Map(data.review.original_predictions.map(item => [item.id, item])),
     lines: new Map(topology.lines.map(item => [item.id, item])),
     ports: new Map(topology.ports.map(item => [item.id, item])),
     nets: new Map(topology.nets.map(item => [item.id, item])),
@@ -104,6 +121,9 @@ async function openJob(id) {
   }).map(box => box.id));
   $("json-export").href = file("topology.json");
   $("labels-export").href = file("labels.txt");
+  $("label-classes-export").href = file("label-classes.json");
+  reviewClassOptions($("class-filter"), true);
+  reviewClassOptions($("new-class"));
   $("dimensions").textContent = topology.source.width_px + " × " + topology.source.height_px +
     " 像素 · 第 " + topology.source.page + " / " + topology.source.page_count + " 页";
   $("workbench").hidden = false;
@@ -185,6 +205,7 @@ function refresh() {
   $("save").disabled = state.saving;
   $("undo").disabled = !state.undoDepth;
   $("labels-export").hidden = state.review.revision === 0;
+  $("label-classes-export").hidden = state.review.revision === 0;
   renderOverlay();
   renderDetails();
   renderLists();
@@ -349,8 +370,10 @@ function renderDetails() {
         })));
       connections.push(group);
     }
-    fields.push(["中文类别", classLabel(item.class)], ["英文类别", (entry?.en || item.class).replaceAll("_", " ")],
-      ["置信度", item.confidence?.toFixed(3) ?? "手工标注"],
+    fields.push(["核对类别", classLabel(item.class)], ["英文类别", (entry?.en || item.class).replaceAll("_", " ")]);
+    const original = state.indexes.originalBoxes.get(id);
+    if (original && original.class !== item.class) fields.push(["核对前类别", classLabel(original.class)]);
+    fields.push(["原始置信度", original?.confidence?.toFixed(3) ?? "手工标注"],
       ["标准参考", referenceList(entry)],
       ["位置（像素）", item.bbox_px.map(value => Math.round(value)).join("、")],
       ["核对状态", resultLabels[item.review_status] || "待确认"],
@@ -362,7 +385,7 @@ function renderDetails() {
     confirm.onclick = () => action({kind: "confirm", id});
     const change = html("select");
     change.id = "change-class";
-    options(change, Object.keys(state.meta.classes).map(name => [name, classLabel(name)]));
+    reviewClassOptions(change);
     change.value = item.class;
     change.onchange = () => action({kind: "change_class", id, class: change.value});
     const changeLabel = html("label", "改类别 ");
@@ -403,6 +426,16 @@ function renderDetails() {
 }
 
 function renderLists() {
+  const modelCounts = new Map(state.meta.models[state.model].classes.map(name => [name, 0]));
+  for (const box of state.topology.devices) {
+    if (modelCounts.has(box.class)) modelCounts.set(box.class, modelCounts.get(box.class) + 1);
+  }
+  $("prediction-total").textContent = [...modelCounts.values()].reduce((total, count) => total + count, 0);
+  $("prediction-counts").replaceChildren(...[...modelCounts].map(([name, count]) => {
+    const row = html("li");
+    row.append(html("span", classLabel(name)), html("span", count));
+    return row;
+  }));
   const counts = new Map();
   const queue = [];
   for (const box of state.boxes) {
@@ -682,9 +715,8 @@ handle(async () => {
   options($("model"), Object.entries(state.meta.models).map(([key, model]) => [key, model.label]));
   $("model").querySelector('option[value="r6"]').disabled = state.meta.models.r6.available === false;
   $("model").value = state.meta.default_model;
-  const classes = Object.keys(state.meta.classes).map(name => [name, classLabel(name)]);
-  options($("class-filter"), [["", "全部类别"], ...classes]);
-  options($("new-class"), classes);
+  reviewClassOptions($("class-filter"), true);
+  reviewClassOptions($("new-class"));
   showModel();
   state.pending = await api("/api/pending");
   const id = new URL(window.location).searchParams.get("job");

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from demo import infer
 from demo.dataset import save_png
-from demo.webui import catalog, create_app
+from demo.webui import EXPANDED_WEIGHTS, PROFILE, catalog, create_app
 from demo.webui_review import export_dataset, read_json, write_json
 
 
@@ -36,6 +36,19 @@ class WebUICatalog(unittest.TestCase):
                 self.assertEqual(set(entry["references"]), expected.get(key, set()))
         self.assertIn("GB/T 4728.7-2022 S00287", classes["circuit_breaker"]["references"])
         self.assertFalse(any("S01848" in ref for ref in classes["earthing_switch"]["references"]))
+
+    @unittest.skipUnless(PROFILE.is_file() and infer.DEFAULT_WEIGHTS.is_file() and EXPANDED_WEIGHTS.is_file(),
+                         "Local model snapshots are not installed")
+    def test_display_order_matches_the_three_checkpoints(self):
+        r6_weights = Path(read_json(PROFILE)["weights"])
+        if not r6_weights.is_file():
+            self.skipTest("Local R6 weights are not installed")
+        client = TestClient(create_app(), base_url="http://127.0.0.1")
+        models = client.get("/api/catalog").json()["models"]
+        for key, weights in (("cli", infer.DEFAULT_WEIGHTS), ("baseline", EXPANDED_WEIGHTS), ("r6", r6_weights)):
+            with self.subTest(model=key):
+                checkpoint_names = infer.YOLO(weights).names
+                self.assertEqual(models[key]["classes"], [checkpoint_names[i] for i in sorted(checkpoint_names)])
 
 
 class WebUI(unittest.TestCase):
@@ -121,6 +134,11 @@ class WebUI(unittest.TestCase):
                 f"{names.index('unknown')} 0.1500000 0.1500000 0.1000000 0.1000000",
             ]
             self.assertEqual(self.client.get(path + "/files/labels.txt").text.splitlines(), expected)
+            label_classes = self.client.get(path + "/files/label-classes.json").json()
+            self.assertEqual([row["en"] for row in label_classes], names)
+            self.assertEqual(label_classes[names.index("reactor")]["zh"], "电抗器")
+            self.assertEqual([label_classes[int(line.split()[0])]["en"] for line in expected],
+                             ["circuit_breaker", "reactor", "unknown"])
             retry, retry_status = self.upload()
             self.assertEqual(retry_status["status"], "done")
             self.assertEqual(self.client.get(retry + "/analysis").json()["review"], reviewed)
