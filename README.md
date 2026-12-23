@@ -46,6 +46,33 @@ if (-not (Test-Path data/manifest.csv)) {
 
 `prepare` 校验原始 PDF 哈希并在所在机器生成 `data/data.yaml` 的绝对路径。实际运行使用 `--name baseline`，已保留该目录，复现使用新名称。实际权重位于 `runs/baseline/weights/best.pt`，日志、退出码、参数和训练时的清单快照分别在 `runs/baseline.log`、`runs/baseline.exit.txt`、`runs/baseline/{args.yaml,provenance.json,results.csv,manifest.csv}`。训练完成后才登记用户指定的最终测试文件，训练时快照与当前清单均已保留。
 
+## 本地识别与复核
+
+在项目根目录安装 `requirements.txt` 后启动服务，再打开 [本地复核页面](http://127.0.0.1:8000)。
+
+```powershell
+.venv/Scripts/python.exe -m demo.webui
+```
+
+页面可上传 PDF、PNG 和 JPG。PDF 使用物理页码，默认 200 DPI。五类模型使用
+`runs/device_expansion/weights/best.pt`，与 CLI 显式指定此权重时使用相同的识别参数。
+R6 实验模型使用 `runs/core_classes_r6/device_profile.json` 和斜线、R6 拓扑选项。
+Plant P1 通过页面上的专用入口打开，普通上传仍执行封存检查。
+
+框的确认、改类、删除、新增和撤销可保存至本机 `webui_data/`。页面可导出原始拓扑 JSON、
+当前可见图层的 SVG 叠加图，以及已保存的 YOLO 标签。框的复核修改用于标签导出，拓扑仍对应原始分析。
+批量导出需要新目录，清单记录类别编号和来源组，同一来源组只进入一个集合。
+
+```powershell
+.venv/Scripts/python.exe -m demo.webui export --output webui_data/export_reviewed
+```
+
+命令行也支持直接分析 PNG 和 JPG。
+
+```powershell
+.venv/Scripts/python.exe -m demo.infer development --image drawing.png --weights runs/device_expansion/weights/best.pt --output outputs/image_review
+```
+
 ## 复现整图推理
 
 ```powershell

@@ -1,0 +1,666 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const viewer = $("viewer");
+const namespace = "http://www.w3.org/2000/svg";
+const state = {
+  meta: null, job: null, topology: null, review: null, changes: [], selection: null,
+  pending: [], pendingId: null, boxes: [], statuses: {}, undoDepth: 0, indexes: {},
+  addMode: false, pointer: null, view: null, bypassClick: false, saving: false,
+};
+const colors = ["#157f70", "#345eb7", "#962775", "#b15a17", "#6255aa", "#027998"];
+
+function html(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svg(tag, attrs) {
+  const node = document.createElementNS(namespace, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function status(message, error = false) {
+  $("status").textContent = message;
+  $("status").dataset.error = error;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail :
+      data.detail?.[0]?.msg || "Request failed");
+  }
+  return data;
+}
+
+function options(select, entries) {
+  select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+}
+
+function classLabel(name) {
+  const entry = state.meta.classes[name];
+  return entry ? entry.zh + " · " + entry.en.replaceAll("_", " ") : name;
+}
+
+function showModel() {
+  const model = state.meta.models[$("model").value];
+  $("model-classes").textContent = model.classes.map(classLabel).join(" / ") || "Model files unavailable";
+}
+
+async function openJob(id) {
+  state.job = id;
+  state.changes = [];
+  state.selection = null;
+  state.addMode = false;
+  $("workbench").hidden = true;
+  const location = new URL(window.location);
+  location.searchParams.set("job", id);
+  history.replaceState(null, "", location);
+  while (state.job === id) {
+    const job = await api("/api/jobs/" + id);
+    if (state.job !== id) return;
+    status(job.progress, job.status === "failed");
+    if (job.status === "failed") return;
+    if (job.status === "done") break;
+    await new Promise(resolve => setTimeout(resolve, 700));
+  }
+  const data = await api("/api/jobs/" + id + "/analysis");
+  if (state.job !== id) return;
+  state.topology = data.topology;
+  state.review = data.review;
+  state.pendingId = data.pending_id;
+  const topology = state.topology;
+  state.indexes = {
+    devices: new Map(topology.devices.map(item => [item.id, item])),
+    lines: new Map(topology.lines.map(item => [item.id, item])),
+    ports: new Map(topology.ports.map(item => [item.id, item])),
+    nets: new Map(topology.nets.map(item => [item.id, item])),
+    junctions: new Map(topology.junctions.map(item => [item.id, item])),
+    netByPort: new Map(topology.connections.map(item => [item.port_id, item.net_id])),
+    netByLine: new Map(topology.nets.flatMap(net => net.line_ids.map(line => [line, net.id]))),
+  };
+  state.indexes.matchingDevices = new Set(data.review.original_predictions.filter(box => {
+    const device = state.indexes.devices.get(box.id);
+    return device?.class === box.class &&
+      box.bbox_px.every((coordinate, index) => coordinate === device.bbox_px[index]);
+  }).map(box => box.id));
+  $("json-export").href = file("topology.json");
+  $("labels-export").href = file("labels.txt");
+  $("dimensions").textContent = topology.source.width_px + " × " + topology.source.height_px +
+    " px · page " + topology.source.page + " / " + topology.source.page_count;
+  $("workbench").hidden = false;
+  fit();
+  refresh();
+  settleStatus(data.model);
+}
+
+function settleStatus(model) {
+  status("Analysis complete · " + state.meta.models[model].label + " · " +
+    state.meta.models[model].classes.map(classLabel).join(", "));
+}
+
+function file(name) {
+  return "/api/jobs/" + state.job + "/files/" + name;
+}
+
+async function start(path, fields) {
+  if (state.changes.length && !window.confirm("Discard unsaved review changes?")) return;
+  const job = await api(path, {method: "POST", body: fields});
+  await openJob(job.id);
+}
+
+function action(change) {
+  state.changes.push(change);
+  refresh();
+  status("Unsaved review changes");
+}
+
+function replay() {
+  let boxes = new Map(state.review.original_predictions.map(box => [box.id, box]));
+  let statuses = {};
+  const snapshots = [];
+  for (const edit of [...state.review.actions, ...state.changes]) {
+    if (edit.kind === "undo") {
+      [boxes, statuses] = snapshots.pop();
+      continue;
+    }
+    snapshots.push([new Map(boxes), {...statuses}]);
+    const previous = boxes.get(edit.id);
+    switch (edit.kind) {
+      case "add":
+        boxes.set(edit.id, {id: edit.id, class: edit.class, bbox_px: edit.bbox_px,
+                            confidence: null, review_status: "added"});
+        if (edit.pending_id !== undefined) statuses[edit.pending_id] = "added";
+        break;
+      case "delete":
+        boxes.delete(edit.id);
+        break;
+      case "change_class":
+        boxes.set(edit.id, {...previous, class: edit.class, review_status: "changed"});
+        break;
+      case "confirm":
+        boxes.set(edit.id, {...previous, review_status: "confirmed"});
+        break;
+      case "unresolved":
+        statuses[edit.pending_id] = "unresolved";
+        break;
+    }
+  }
+  state.boxes = [...boxes.values()];
+  state.indexes.boxes = boxes;
+  state.statuses = statuses;
+  state.undoDepth = snapshots.length;
+}
+
+function refresh() {
+  replay();
+  if (state.selection?.kind === "boxes" && !state.indexes.boxes.has(state.selection.id)) {
+    state.selection = null;
+  }
+  const pending = state.pending.find(item => item.id === state.pendingId);
+  $("pending-open").hidden = !pending;
+  if (pending) {
+    $("pending-description").textContent = pending.element + " · " + pending.reason +
+      " · " + pendingStatus(state.statuses[pending.id] || "pending");
+  }
+  $("save").disabled = state.saving;
+  $("undo").disabled = !state.undoDepth;
+  $("labels-export").hidden = state.review.revision === 0;
+  renderOverlay();
+  renderDetails();
+  renderLists();
+}
+
+function visible(box) {
+  return (!$("class-filter").value || box.class === $("class-filter").value) &&
+    (box.confidence === null || box.confidence >= Number($("confidence").value));
+}
+
+function layerEnabled(layer) {
+  return document.querySelector('#layers input[value="' + layer + '"]').checked;
+}
+
+function stroke(attrs, color, width) {
+  return {...attrs, stroke: color, "stroke-width": width, "vector-effect": "non-scaling-stroke"};
+}
+
+function selectAttrs(kind, id) {
+  return {"data-kind": kind, "data-id": id};
+}
+
+function lineNode(line, attrs, color, width) {
+  const [[x1, y1], [x2, y2]] = line.points_px;
+  return svg("line", stroke({x1, y1, x2, y2, ...attrs}, color, width));
+}
+
+function renderOverlay() {
+  const {width_px: width, height_px: height} = state.topology.source;
+  const selected = state.selection;
+  const scene = [svg("image", {href: file("original.png"), x: 0, y: 0, width, height})];
+  const segments = svg("g", {"data-layer": "segments"});
+  const nets = svg("g", {"data-layer": "nets"});
+  const boxes = svg("g", {"data-layer": "boxes"});
+  const junctions = svg("g", {"data-layer": "junctions"});
+  const marker = Math.max(3, Math.max(width, height) / 520);
+  const selectedNet = selected?.kind === "nets" ? selected.id : null;
+
+  if (layerEnabled("segments")) {
+    for (const line of state.topology.lines) {
+      const active = selected?.kind === "lines" && selected.id === line.id;
+      segments.append(lineNode(line, selectAttrs("lines", line.id), active ? "#e37b23" : "#5074a1",
+                               active ? 4 : 2));
+    }
+  }
+  if (layerEnabled("nets") || selectedNet) {
+    for (const [index, net] of state.topology.nets.entries()) {
+      const active = net.id === selectedNet;
+      const isBus = net.line_ids.some(id => state.indexes.lines.get(id).candidate_busbar);
+      if (!active && (!layerEnabled("nets") || (!net.port_ids.length && !isBus))) continue;
+      const color = active ? "#ef761d" : colors[index % colors.length];
+      for (const id of net.line_ids) {
+        const attrs = layerEnabled("segments") && !active ? {"pointer-events": "none"} :
+          selectAttrs("nets", net.id);
+        nets.append(lineNode(state.indexes.lines.get(id), attrs, color, active ? 4 : 2.5));
+      }
+    }
+  }
+  if (layerEnabled("boxes")) {
+    for (const box of state.boxes.filter(visible)) {
+      const [x, y, right, bottom] = box.bbox_px;
+      const isSelected = selected?.kind === "boxes" && selected.id === box.id;
+      const color = isSelected ? "#d65310" : box.review_status ? "#157150" : "#177c9c";
+      const attrs = {x, y, width: right - x, height: bottom - y, fill: color,
+                     "fill-opacity": .15, ...selectAttrs("boxes", box.id)};
+      boxes.append(svg("rect", stroke(attrs, color, isSelected ? 3 : 1.5)));
+    }
+    for (const port of state.topology.ports) {
+      const box = state.indexes.boxes.get(port.device_id);
+      if (!box || !visible(box) || !state.indexes.matchingDevices.has(port.device_id)) continue;
+      const [cx, cy] = port.xy_px;
+      const color = selected?.id === port.id ? "#d65310" : "#145b77";
+      const attrs = {cx, cy, r: marker, fill: port.status === "candidate" ? color : "#fff",
+                     ...selectAttrs("ports", port.id)};
+      boxes.append(svg("circle", stroke(attrs, color, 1.2)));
+    }
+  }
+  if (layerEnabled("junctions")) {
+    for (const junction of state.topology.junctions) {
+      const [cx, cy] = junction.xy_px;
+      const color = junction.status === "uncertain" ? "#e77b19" : "#227c56";
+      junctions.append(svg("circle", stroke({cx, cy, r: marker * 1.35, fill: "#fff",
+                                             ...selectAttrs("junctions", junction.id)}, color, 2)));
+    }
+  }
+  viewer.replaceChildren(...scene, segments, nets, junctions, boxes);
+  updateView();
+}
+
+function link(kind, id, label = id) {
+  const button = html("button", label);
+  button.type = "button";
+  button.onclick = () => select(kind, id, true);
+  return button;
+}
+
+function linkGroup(nodes) {
+  if (!nodes.length) return "—";
+  const group = html("div");
+  group.className = "links";
+  group.append(...nodes);
+  return group;
+}
+
+function select(kind, id, focus = false) {
+  state.selection = {kind, id};
+  if (focus) {
+    const item = state.indexes[kind]?.get(id);
+    const point = item?.xy_px || item?.points_px?.[0] || item?.bbox_px?.slice(0, 2);
+    if (point) centerOn(point);
+  }
+  renderOverlay();
+  renderDetails();
+}
+
+function portLink(id) {
+  const port = state.indexes.ports.get(id);
+  const device = state.indexes.devices.get(port.device_id);
+  return link("ports", id, device ? id + " · " + classLabel(device.class) : id);
+}
+
+function referenceList(entry) {
+  const references = entry?.references || [];
+  const primary = references.find(reference => reference.startsWith("GB/T ")) || references[0];
+  if (!primary) return "—";
+  if (references.length === 1) return primary;
+  const group = html("div", primary);
+  const details = html("details");
+  details.append(html("summary", "Other catalog references"),
+    html("div", references.filter(reference => reference !== primary).join(", ")));
+  group.append(details);
+  return group;
+}
+
+function renderDetails() {
+  const panel = $("detail");
+  if (!state.selection) {
+    panel.textContent = "Select a box, port, segment, junction or net.";
+    return;
+  }
+  const {kind, id} = state.selection;
+  const item = state.indexes[kind].get(id);
+  const fields = [["ID", id]];
+  let controls;
+  if (kind === "boxes") {
+    const entry = state.meta.classes[item.class];
+    const ports = state.indexes.matchingDevices.has(id) ?
+      state.topology.ports.filter(port => port.device_id === id) : [];
+    const connections = [];
+    for (const port of ports) {
+      const netId = state.indexes.netByPort.get(port.id);
+      if (!netId) continue;
+      const net = state.indexes.nets.get(netId);
+      const group = html("div");
+      group.append(link("nets", netId), " ", linkGroup(net.port_ids
+        .map(other => state.indexes.ports.get(other).device_id)
+        .filter((device, index, ids) => device !== id && ids.indexOf(device) === index)
+        .map(device => {
+          const label = device + " · " + classLabel(state.indexes.devices.get(device).class);
+          return state.indexes.boxes.has(device) && state.indexes.matchingDevices.has(device) ?
+            link("boxes", device, label) : html("span", label);
+        })));
+      connections.push(group);
+    }
+    fields.push(["Chinese", entry?.zh || "—"], ["English", item.class.replaceAll("_", " ")],
+      ["Confidence", item.confidence?.toFixed(3) ?? "Manual box"],
+      ["Standard reference", referenceList(entry)],
+      ["Position (px)", item.bbox_px.map(value => Math.round(value)).join(", ")],
+      ["Review", item.review_status || "Pending"],
+      ["Ports", linkGroup(ports.map(port => portLink(port.id)))],
+      ["Connected devices by net", linkGroup(connections)]);
+    controls = html("div");
+    controls.className = "actions detail-actions";
+    const confirm = html("button", "Confirm");
+    confirm.onclick = () => action({kind: "confirm", id});
+    const change = html("select");
+    change.setAttribute("aria-label", "Change box class");
+    options(change, Object.keys(state.meta.classes).map(name => [name, classLabel(name)]));
+    change.value = item.class;
+    change.onchange = () => action({kind: "change_class", id, class: change.value});
+    const remove = html("button", "Delete");
+    remove.onclick = () => action({kind: "delete", id});
+    controls.append(confirm, change, remove);
+  } else if (kind === "ports") {
+    const line = state.indexes.lines.get(item.line_id);
+    const device = state.indexes.devices.get(item.device_id);
+    const basis = item.contact_evidence || (line?.method.includes("slanted") ? "slanted" : line ? "ink" : "—");
+    const label = device ? item.device_id + " · " + classLabel(device.class) : item.device_id;
+    const boxLink = state.indexes.boxes.has(item.device_id) && state.indexes.matchingDevices.has(item.device_id);
+    fields.push(["Device", boxLink ? link("boxes", item.device_id, label) : label],
+      ["Status", item.status], ["Connection basis", basis], ["Side", item.side],
+      ["Net", state.indexes.netByPort.has(id) ? link("nets", state.indexes.netByPort.get(id)) : "—"]);
+  } else if (kind === "lines") {
+    fields.push(["Source", item.method], ["Bus candidate", item.candidate_busbar ? "Yes" : "—"],
+      ["Net", link("nets", state.indexes.netByLine.get(id))]);
+  } else if (kind === "junctions") {
+    const type = item.kind === "t_junction" ? "T" : item.kind.includes("cross") ? "Cross" :
+      item.kind.replaceAll("_", " ");
+    fields.push(["Type", type], ["Status", item.status === "uncertain" ? "待确认" : item.status],
+      ["Segments", linkGroup(item.line_ids.map(line => link("lines", line)))]);
+  } else {
+    const bus = item.line_ids.some(line => state.indexes.lines.get(line).candidate_busbar);
+    fields.push(["Type", bus ? "Bus candidate" : "Net"], ["Segments", String(item.line_ids.length)],
+      ["Device ports", linkGroup(item.port_ids.map(portLink))]);
+  }
+  const list = html("dl");
+  for (const [name, value] of fields) {
+    const term = html("dd");
+    term.append(value);
+    list.append(html("dt", name), term);
+  }
+  panel.replaceChildren(list);
+  if (controls) panel.append(controls);
+}
+
+function renderLists() {
+  const counts = new Map();
+  const queue = [];
+  for (const box of state.boxes) {
+    counts.set(box.class, (counts.get(box.class) || 0) + 1);
+    if (!box.review_status && box.confidence < .5 && visible(box)) {
+      queue.push(link("boxes", box.id, "Low confidence · " + box.id + " · " + classLabel(box.class)));
+    }
+  }
+  for (const conflict of state.topology.conflicts) {
+    const targets = (conflict.device_ids || [])
+      .filter(id => state.indexes.boxes.has(id) && state.indexes.matchingDevices.has(id))
+      .map(id => link("boxes", id));
+    if (conflict.port_id) targets.push(portLink(conflict.port_id));
+    if (conflict.line_id) targets.push(link("lines", conflict.line_id));
+    const row = html("div", "Conflict · " + (conflict.reason || "uncertain evidence") + " ");
+    row.append(linkGroup(targets));
+    queue.push(row);
+  }
+  for (const junction of state.topology.junctions.filter(item => item.status === "uncertain")) {
+    queue.push(link("junctions", junction.id, "待确认 · " + junction.id));
+  }
+  $("device-total").textContent = state.boxes.length;
+  $("confirm-total").textContent = queue.length;
+  $("counts").replaceChildren(...[...counts].map(([name, count]) => {
+    const row = html("li");
+    const filter = html("button", classLabel(name));
+    filter.onclick = () => {
+      $("class-filter").value = $("class-filter").value === name ? "" : name;
+      refresh();
+    };
+    row.append(filter, html("span", count));
+    return row;
+  }));
+  $("queue").replaceChildren(...queue.map(item => {
+    const row = html("li");
+    row.append(item);
+    return row;
+  }));
+}
+function updateView() {
+  const {x, y, width, height} = state.view;
+  viewer.setAttribute("viewBox", [x, y, width, height].join(" "));
+  viewer.classList.toggle("adding", state.addMode);
+  $("add").setAttribute("aria-pressed", String(state.addMode));
+}
+
+function fit() {
+  const {width_px: width, height_px: height} = state.topology.source;
+  const ratio = viewer.clientWidth / viewer.clientHeight || 1;
+  const viewWidth = Math.max(width, height * ratio);
+  const viewHeight = Math.max(height, width / ratio);
+  state.view = {x: (width - viewWidth) / 2, y: (height - viewHeight) / 2,
+                width: viewWidth, height: viewHeight, fitWidth: viewWidth};
+  updateView();
+}
+
+function imagePoint(event) {
+  return new DOMPoint(event.clientX, event.clientY).matrixTransform(viewer.getScreenCTM().inverse());
+}
+
+function centerOn([x, y]) {
+  const view = state.view;
+  view.x = x - view.width / 2;
+  view.y = y - view.height / 2;
+  updateView();
+}
+
+function zoom(factor, point) {
+  const view = state.view;
+  const width = Math.min(view.fitWidth * 3, Math.max(view.fitWidth / 35, view.width * factor));
+  const ratio = width / view.width;
+  const center = point || {x: view.x + view.width / 2, y: view.y + view.height / 2};
+  view.x = center.x + (view.x - center.x) * ratio;
+  view.y = center.y + (view.y - center.y) * ratio;
+  view.width = width;
+  view.height *= ratio;
+  updateView();
+}
+
+function bounds(start, end) {
+  const {width_px: width, height_px: height} = state.topology.source;
+  const X = value => Math.min(width, Math.max(0, Math.round(value)));
+  const Y = value => Math.min(height, Math.max(0, Math.round(value)));
+  return [X(Math.min(start.x, end.x)), Y(Math.min(start.y, end.y)),
+          X(Math.max(start.x, end.x)), Y(Math.max(start.y, end.y))];
+}
+
+viewer.addEventListener("pointerdown", event => {
+  if (event.button !== 0) return;
+  state.bypassClick = false;
+  const point = imagePoint(event);
+  state.pointer = {id: event.pointerId, point, x: event.clientX, y: event.clientY,
+                   view: {...state.view}, draft: null, moved: false};
+});
+
+viewer.addEventListener("pointermove", event => {
+  const pointer = state.pointer;
+  if (!pointer || pointer.id !== event.pointerId) return;
+  const dx = event.clientX - pointer.x;
+  const dy = event.clientY - pointer.y;
+  if (!pointer.moved && Math.hypot(dx, dy) < 3) return;
+  if (!pointer.moved) viewer.setPointerCapture(event.pointerId);
+  pointer.moved = true;
+  if (state.addMode) {
+    const [x, y, right, bottom] = bounds(pointer.point, imagePoint(event));
+    pointer.draft?.remove();
+    pointer.draft = svg("rect", stroke({x, y, width: right - x, height: bottom - y,
+                                       fill: "#2b9e8140"}, "#197f6e", 2));
+    viewer.append(pointer.draft);
+  } else {
+    const scale = viewer.getScreenCTM().a;
+    state.view.x = pointer.view.x - dx / scale;
+    state.view.y = pointer.view.y - dy / scale;
+    viewer.classList.add("dragging");
+    updateView();
+  }
+});
+
+function endPointer(event) {
+  const pointer = state.pointer;
+  state.pointer = null;
+  viewer.classList.remove("dragging");
+  if (!pointer) return;
+  pointer.draft?.remove();
+  state.bypassClick = pointer.moved || state.addMode;
+  if (event.type !== "pointerup" || !state.addMode || !pointer.moved) return;
+  const area = bounds(pointer.point, imagePoint(event));
+  if (area[0] === area[2] || area[1] === area[3]) return;
+  state.addMode = false;
+  state.draft = area;
+  updateView();
+  const pending = state.pending.find(item => item.id === state.pendingId);
+  $("new-class").value = pending && state.meta.classes[pending.candidate_class] ?
+    pending.candidate_class : "unknown";
+  $("class-dialog").returnValue = "";
+  $("class-dialog").showModal();
+}
+
+viewer.addEventListener("pointerup", endPointer);
+viewer.addEventListener("pointercancel", endPointer);
+viewer.addEventListener("pointerleave", event => {
+  if (!viewer.hasPointerCapture(event.pointerId)) endPointer(event);
+});
+viewer.addEventListener("click", event => {
+  if (!state.bypassClick && event.target.dataset.kind) {
+    select(event.target.dataset.kind, event.target.dataset.id);
+  }
+});
+viewer.addEventListener("wheel", event => {
+  event.preventDefault();
+  zoom(event.deltaY > 0 ? 1.18 : 1 / 1.18, imagePoint(event));
+}, {passive: false});
+
+function pendingStatus(code) {
+  return {pending: "Pending", added: "Box added", unresolved: "无法确认"}[code];
+}
+
+function handle(fn) {
+  return async event => {
+    try {
+      await fn(event);
+    } catch (error) {
+      status(error.message, true);
+    }
+  };
+}
+
+async function exportOverlay() {
+  const raster = await fetch(file("original.png"));
+  if (!raster.ok) throw new Error("Could not load the drawing image");
+  const reader = new FileReader();
+  const blob = await raster.blob();
+  const data = await new Promise((resolve, reject) => {
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+  const copy = viewer.cloneNode(true);
+  const {width_px: width, height_px: height} = state.topology.source;
+  copy.querySelector("image").setAttribute("href", data);
+  copy.setAttribute("viewBox", "0 0 " + width + " " + height);
+  copy.setAttribute("width", width);
+  copy.setAttribute("height", height);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)],
+                                           {type: "image/svg+xml"}));
+  const anchor = html("a");
+  anchor.href = url;
+  anchor.download = "drawing-overlay.svg";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("class-dialog").onclose = () => {
+  if ($("class-dialog").returnValue !== "add") return;
+  const id = "manual-" + crypto.randomUUID();
+  const edit = {kind: "add", id, class: $("new-class").value, bbox_px: state.draft};
+  if (state.pendingId !== null) edit.pending_id = state.pendingId;
+  state.selection = {kind: "boxes", id};
+  action(edit);
+};
+$("upload").onsubmit = handle(event => {
+  event.preventDefault();
+  return start("/api/upload", new FormData(event.currentTarget));
+});
+$("plant").onclick = handle(() => {
+  const fields = new FormData();
+  fields.set("model", $("model").value);
+  fields.set("dpi", $("upload").elements.dpi.value);
+  return start("/api/plant-p1", fields);
+});
+$("pending-toggle").onclick = handle(async () => {
+  state.pending = await api("/api/pending");
+  const rows = state.pending.map(item => {
+    const row = html("tr");
+    const cell = html("td");
+    const open = html("button", item.drawing_id);
+    open.onclick = handle(() => {
+      const fields = new FormData();
+      fields.set("model", $("model").value);
+      $("pending-dialog").close();
+      return start("/api/pending/" + item.id, fields);
+    });
+    cell.append(open);
+    row.append(cell, html("td", classLabel(item.candidate_class)), html("td", item.element),
+               html("td", item.reason), html("td", pendingStatus(item.status)));
+    return row;
+  });
+  $("pending-body").replaceChildren(...rows);
+  $("pending-dialog").showModal();
+});
+$("pending-close").onclick = () => $("pending-dialog").close();
+$("unresolved").onclick = () => action({kind: "unresolved", pending_id: state.pendingId});
+$("model").onchange = showModel;
+$("layers").onchange = renderOverlay;
+$("class-filter").onchange = refresh;
+$("confidence").oninput = refresh;
+$("zoom-in").onclick = () => zoom(.75);
+$("zoom-out").onclick = () => zoom(1 / .75);
+$("fit").onclick = fit;
+$("add").onclick = () => { state.addMode = !state.addMode; updateView(); };
+$("undo").onclick = () => action({kind: "undo"});
+$("overlay-export").onclick = handle(exportOverlay);
+$("save").onclick = handle(async () => {
+  const job = state.job;
+  const actions = [...state.changes];
+  state.saving = true;
+  $("save").disabled = true;
+  try {
+    const saved = await api("/api/jobs/" + job + "/review", {
+      method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({revision: state.review.revision, actions}),
+    });
+    if (state.job !== job) return;
+    state.review = saved;
+    state.changes.splice(0, actions.length);
+    refresh();
+    status(state.changes.length ? "Unsaved review changes" : "Review saved");
+  } finally {
+    state.saving = false;
+    $("save").disabled = false;
+  }
+});
+window.addEventListener("beforeunload", event => {
+  if (state.changes.length) event.preventDefault();
+});
+
+handle(async () => {
+  state.meta = await api("/api/catalog");
+  options($("model"), Object.entries(state.meta.models).map(([key, model]) => [key, model.label]));
+  $("model").options[1].disabled = state.meta.models.r6.available === false;
+  const classes = Object.keys(state.meta.classes).map(name => [name, classLabel(name)]);
+  options($("class-filter"), [["", "All classes"], ...classes]);
+  options($("new-class"), classes);
+  showModel();
+  state.pending = await api("/api/pending");
+  const id = new URL(window.location).searchParams.get("job");
+  if (id) await openJob(id);
+})();

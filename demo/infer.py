@@ -161,13 +161,14 @@ def plant_p1_source():
     return source, source_hash
 
 
-def development_source_hash(source):
+def development_source_hash(source=None, *, digest=None):
     sealed = next((row for row in rows() if row["drawing_id"] == "external_test"), {})
-    if sealed.get("source"):
+    if source is not None and sealed.get("source"):
         path = Path(sealed["source"])
         if source.resolve() == path.resolve() or (path.is_file() and source.is_file() and source.samefile(path)):
             raise ValueError("The confirmed final test PDF is sealed")
-    digest = sha256(source)
+    if digest is None:
+        digest = sha256(source)
     if digest == sealed.get("sha256"):
         raise ValueError("The confirmed final test PDF is sealed")
     return digest
@@ -181,7 +182,18 @@ def infer(args):
     r6_topology = getattr(args, "r6_topology", False)
     plant_p1 = getattr(args, "plant_p1_development", False)
     tv_text = []
-    if args.drawing:
+    if getattr(args, "image", None) is not None:
+        source = args.image
+        source_hash = development_source_hash(source)
+        if args.page != 1 or args.clip is not None or args.line_mode == "vector":
+            raise ValueError("An image uses page 1, without a PDF clip or vector extraction")
+        image = cv2.imdecode(np.fromfile(source, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError("Could not decode the source image")
+        page_number = page_total = 1
+        metadata = {"format": "raster_image"}
+        role = "development_image"
+    elif args.drawing:
         draw, = [row for row in device_plan(expanded=True)[0] if row["drawing_id"] == args.drawing]
         source = Path(draw["source"])
         page_number = int(draw["page"])
@@ -232,6 +244,8 @@ def infer(args):
                     scale = max(1, round(min(image.shape[:2]) / 750))
                     if not any(is_slanted(a, b, 27 * scale) for a, b, _ in angled_vectors):
                         raise ValueError("No reliable orthogonal or slanted stroked paths in the requested region")
+    progress = getattr(args, "progress", lambda _: None)
+    progress("Detecting devices")
     torch.set_num_threads(6)
     height, width = image.shape[:2]
     device_profile = getattr(args, "device_profile", None)
@@ -258,6 +272,7 @@ def infer(args):
         from .line_relations import load_relation_model
 
         relation_model = load_relation_model(relation_weights)
+    progress("Extracting lines and building topology")
     result = topology(image, devices, vector, probability, relation_model, slanted=slanted,
                       slanted_vectors=angled_vectors, r6=r6_topology)
     result["conflicts"].extend(conflicts)
@@ -301,6 +316,9 @@ def infer(args):
         }
     transcript = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     args.output.mkdir(parents=True, exist_ok=args.final)
+    progress("Writing analysis")
+    if getattr(args, "save_original", False):
+        save_png(args.output / "original.png", image)
     inference_overlays(args.output, image, result, classes)
     if slanted:
         from .slanted import draw_evidence
@@ -314,6 +332,7 @@ def infer(args):
     counts = {key: len(result[key]) for key in
               ("devices", "lines", "ports", "junctions", "nets", "connections", "conflicts")}
     print(json.dumps({"role": role, "output": str(args.output), **counts}))
+    return result
 
 
 def code_hashes():
@@ -392,6 +411,7 @@ def main():
     sources = development.add_mutually_exclusive_group(required=True)
     sources.add_argument("--drawing", help="Frozen development drawing ID from data/manifest.csv")
     sources.add_argument("--pdf", type=Path)
+    sources.add_argument("--image", type=Path, help="Use a local PNG or JPG")
     sources.add_argument("--plant-p1-development", action="store_true",
                          help="Use the explicitly released local plant page 1 for development")
     development.add_argument("--output", type=Path, required=True)

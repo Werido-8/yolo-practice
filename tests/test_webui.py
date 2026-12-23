@@ -1,0 +1,177 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from demo import infer
+from demo.dataset import save_png
+from demo.webui import catalog, create_app
+from demo.webui_review import export_dataset, read_json, write_json
+
+
+class WebUI(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.png = self.root / "fixture.png"
+        save_png(self.png, np.full((100, 120, 3), 255, dtype=np.uint8))
+        self.client = self.enterContext(TestClient(create_app(self.root / "storage"),
+                                                  base_url="http://127.0.0.1"))
+        self.enterContext(patch.object(infer, "rows", return_value=[
+            {"drawing_id": "external_test", "sha256": "a" * 64, "source": ""},
+        ]))
+
+    def recognize(self, args):
+        self.assertEqual(args.weights, Path("runs/device_expansion/weights/best.pt"))
+        self.assertEqual((args.conf, args.dpi, args.page), (.25, 200, 1))
+        devices = [
+            {"id": "d1", "class_id": 0, "class": "circuit_breaker", "bbox_px": [5, 5, 15, 20],
+             "confidence": .91},
+            {"id": "d2", "class_id": 1, "class": "disconnector", "bbox_px": [20, 5, 30, 20],
+             "confidence": .57},
+            {"id": "d3", "class_id": 1, "class": "disconnector", "bbox_px": [35, 5, 45, 20],
+             "confidence": .41},
+        ]
+        result = {"devices": devices, "source": {
+            "path": str(args.image), "drawing_id": "fixture", "sha256": infer.sha256(args.image),
+            "page": 1, "page_count": 1, "width_px": 120, "height_px": 100,
+        }}
+        args.output.mkdir()
+        save_png(args.output / "original.png", np.full((100, 120, 3), 255, dtype=np.uint8))
+        write_json(args.output / "topology.json", result)
+        return result
+
+    def upload(self):
+        response = self.client.post("/api/upload", files={"file": ("fixture.png", self.png.read_bytes())})
+        self.assertEqual(response.status_code, 202, response.text)
+        path = "/api/jobs/" + response.json()["id"]
+        cutoff = time.monotonic() + 5
+        while time.monotonic() < cutoff:
+            job = self.client.get(path).json()
+            if job["status"] not in {"queued", "running"}:
+                return path, job
+            time.sleep(.02)
+        self.fail("Analysis did not finish")
+
+    def test_analysis_review_undo_and_export(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            path, job = self.upload()
+            self.assertEqual(job["status"], "done", job)
+            analysis = self.client.get(path + "/analysis").json()
+            topology = self.client.get(path + "/files/topology.json").json()
+            self.assertEqual(analysis["topology"], topology)
+            self.assertEqual(self.client.get(path + "/files/labels.txt").status_code, 409)
+            actions = [
+                {"kind": "confirm", "id": "d1"},
+                {"kind": "change_class", "id": "d2", "class": "reactor"},
+                {"kind": "delete", "id": "d3"},
+                {"kind": "add", "id": "manual-a", "class": "unknown", "bbox_px": [0, 0, 12, 10]},
+                {"kind": "undo"},
+                {"kind": "add", "id": "manual-b", "class": "unknown", "bbox_px": [12, 10, 24, 20]},
+            ]
+            edits = {"revision": 0, "actions": actions}
+            saved = self.client.put(path + "/review", json=edits)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            reviewed = saved.json()
+            self.assertEqual(reviewed["original_predictions"], topology["devices"])
+            self.assertEqual([box["id"] for box in reviewed["final_boxes"]], ["d1", "d2", "manual-b"])
+            self.assertTrue(all(action["timestamp"].endswith("+00:00") for action in reviewed["actions"]))
+            self.assertEqual(self.client.put(path + "/review", json=edits).status_code, 409)
+            names = list(catalog())
+            expected = [
+                f"{names.index('circuit_breaker')} 0.0833333 0.1250000 0.0833333 0.1500000",
+                f"{names.index('reactor')} 0.2083333 0.1250000 0.0833333 0.1500000",
+                f"{names.index('unknown')} 0.1500000 0.1500000 0.1000000 0.1000000",
+            ]
+            self.assertEqual(self.client.get(path + "/files/labels.txt").text.splitlines(), expected)
+            retry, retry_status = self.upload()
+            self.assertEqual(retry_status["status"], "done")
+            self.assertEqual(self.client.get(retry + "/analysis").json()["review"], reviewed)
+            destination = self.root / "export"
+            manifest = export_dataset(self.root / "storage", destination, names)
+            drawing, = manifest["drawings"]
+            self.assertEqual((destination / drawing["labels"]).read_text().splitlines(), expected)
+            self.assertEqual(drawing["family"], reviewed["source"]["source_group"])
+            self.assertEqual(drawing["source_sha256"], reviewed["source"]["sha256"])
+
+    def test_failed_analysis_reports_reason(self):
+        with patch.object(infer, "infer", side_effect=ValueError("Sample decode failure")):
+            _, job = self.upload()
+            self.assertEqual((job["status"], job["progress"]), ("failed", "Sample decode failure"))
+
+    def test_upload_reaches_shared_image_pipeline(self):
+        recognize = infer.infer
+        weights = self.root / "fixture.pt"
+        weights.write_bytes(b"synthetic model metadata")
+
+        def with_fixture_weights(args):
+            args.weights = weights
+            return recognize(args)
+
+        with patch.object(infer, "infer", side_effect=with_fixture_weights), patch.object(
+            infer, "detection", return_value=([], [], []),
+        ) as detection:
+            path, job = self.upload()
+        self.assertEqual(job["status"], "done", job)
+        self.assertEqual(detection.call_args.args[0].shape, (100, 120, 3))
+        topology = self.client.get(path + "/files/topology.json").json()
+        self.assertEqual(topology["source"]["format"], "raster_image")
+        self.assertEqual(topology["devices"], [])
+        self.assertEqual(self.client.get(path + "/files/original.png").status_code, 200)
+
+    def test_dataset_preserves_family_assignment(self):
+        storage = self.root / "storage"
+        with patch.object(infer, "infer", side_effect=self.recognize), patch(
+            "demo.webui.source_group", side_effect=[("same-family", "train"), ("same-family", "internal_val")],
+        ):
+            for width in (120, 121):
+                save_png(self.png, np.full((100, width, 3), 255, dtype=np.uint8))
+                path, job = self.upload()
+                self.assertEqual(job["status"], "done", job)
+                self.assertEqual(self.client.put(path + "/review", json={
+                    "revision": 0, "actions": [],
+                }).status_code, 200)
+        destination = self.root / "grouped-export"
+        export_dataset(storage, destination, list(catalog()))
+        drawings = read_json(destination / "manifest.json")["drawings"]
+        self.assertEqual(len(drawings), 2)
+        self.assertEqual({(row["family"], row["split"]) for row in drawings},
+                         {("same-family", "holdout_internal")})
+
+    def test_sealed_upload_is_refused_before_job_creation(self):
+        with patch.object(infer, "rows", return_value=[{
+            "drawing_id": "external_test", "sha256": infer.sha256(self.png), "source": "",
+        }]), patch.object(infer, "infer") as recognize:
+            response = self.client.post("/api/upload", files={"file": ("renamed.pdf", self.png.read_bytes())})
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("sealed", response.json()["detail"])
+        self.assertFalse((self.root / "storage" / "jobs").exists())
+        recognize.assert_not_called()
+
+    def test_pending_listing_and_unresolved_review(self):
+        item = {"id": 1, "drawing_id": "pending", "candidate_class": "reactor",
+                "element": "Fixture", "reason": "Uncertain"}
+        info = {"family": "fixture-group", "split": "train"}
+        with patch("demo.webui.pending_items", return_value=[item]), patch(
+            "demo.webui.pending_source", return_value=(self.png, info),
+        ), patch.object(infer, "infer", side_effect=self.recognize):
+            self.assertEqual(self.client.get("/api/pending").json()[0]["status"], "pending")
+            response = self.client.post("/api/pending/1")
+            path = "/api/jobs/" + response.json()["id"]
+            cutoff = time.monotonic() + 5
+            while time.monotonic() < cutoff and self.client.get(path).json()["status"] != "done":
+                time.sleep(.02)
+            saved = self.client.put(path + "/review", json={
+                "revision": 0, "actions": [{"kind": "unresolved", "pending_id": 1}],
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(self.client.get("/api/pending").json()[0]["status"], "unresolved")
+
+
+if __name__ == "__main__":
+    unittest.main()
