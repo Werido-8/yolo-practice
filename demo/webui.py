@@ -33,11 +33,17 @@ R6 = Path("data/original_labels/r6")
 PROFILE = Path("runs/core_classes_r6/device_profile.json")
 STATIC = Path(__file__).with_name("webui_static")
 Model = Literal["cli", "baseline", "r6"]
-DEFAULT_MODEL = "baseline"
+DEFAULT_MODEL = "r6"
+FALLBACK_MODEL = "baseline"
 EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
 BASELINE_CLASSES = {"baseline": EXPANDED_NAMES, "cli": NAMES}
 MAX_UPLOAD = 100 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
+
+
+def default_model():
+    """R6 is the page default; without its local profile the five-class baseline is used."""
+    return DEFAULT_MODEL if PROFILE.is_file() else FALLBACK_MODEL
 CLASS_NAMES_ZH = {
     "circuit_breaker": "断路器", "disconnector": "隔离开关", "transformer": "变压器",
     "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
@@ -294,19 +300,19 @@ def create_app(root=DATA):
 
     @app.get("/api/catalog")
     def metadata():
-        models = {
-            "baseline": {"label": "五类基线（device_expansion）", "classes": BASELINE_CLASSES["baseline"]},
-            "cli": {"label": "三类基线（命令行默认）", "classes": BASELINE_CLASSES["cli"]},
-        }
         r6_classes = []
         if PROFILE.is_file():
             profile = read_json(PROFILE)
             r6_classes, _ = infer.profile_detection(PROFILE, profile["classes"])
-        models["r6"] = {"label": "R6 · 实验", "classes": r6_classes, "available": PROFILE.is_file()}
-        return {"classes": classes, "models": models, "default_model": DEFAULT_MODEL}
+        models = {
+            "r6": {"label": "R6 · 实验", "classes": r6_classes, "available": PROFILE.is_file()},
+            "baseline": {"label": "五类基线（device_expansion）", "classes": BASELINE_CLASSES["baseline"]},
+            "cli": {"label": "三类基线（命令行默认）", "classes": BASELINE_CLASSES["cli"]},
+        }
+        return {"classes": classes, "models": models, "default_model": default_model()}
 
     @app.post("/api/upload", status_code=202)
-    def upload(file: UploadFile = File(), model: Model = Form(DEFAULT_MODEL),
+    def upload(file: UploadFile = File(), model: Model | None = Form(None),
                page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600)):
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
@@ -327,11 +333,11 @@ def create_app(root=DATA):
         file.file.seek(0)
         with source.open("wb") as target:
             shutil.copyfileobj(file.file, target)
-        return queue(folder, model, source, page, dpi, "pdf" if suffix == ".pdf" else "image")
+        return queue(folder, model or default_model(), source, page, dpi, "pdf" if suffix == ".pdf" else "image")
 
     @app.post("/api/plant-p1", status_code=202)
-    def plant(model: Model = Form(DEFAULT_MODEL), dpi: int = Form(200, ge=36, le=600)):
-        return queue(allocate(), model, dpi=dpi, kind="plant")
+    def plant(model: Model | None = Form(None), dpi: int = Form(200, ge=36, le=600)):
+        return queue(allocate(), model or default_model(), dpi=dpi, kind="plant")
 
     @app.get("/api/pending")
     def pending():
@@ -342,7 +348,7 @@ def create_app(root=DATA):
         return [{**item, "status": statuses.get(str(item["id"]), "pending")} for item in pending_items()]
 
     @app.post("/api/pending/{item_id}", status_code=202)
-    def open_pending(item_id: int, model: Model = Form(DEFAULT_MODEL)):
+    def open_pending(item_id: int, model: Model | None = Form(None)):
         item = next((item for item in pending_items() if item["id"] == item_id), None)
         if item is None:
             raise HTTPException(404, "找不到待确认条目。")
@@ -350,7 +356,7 @@ def create_app(root=DATA):
             source, info = pending_source(item["drawing_id"])
         except (OSError, ValueError) as error:
             raise HTTPException(404, "无法读取待确认条目的原图。") from error
-        return queue(allocate(), model, source=source, drawing=item["drawing_id"],
+        return queue(allocate(), model or default_model(), source=source, drawing=item["drawing_id"],
                      source_info=info, pending_id=item_id)
 
     @app.get("/api/jobs/{job_id}")

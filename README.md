@@ -54,14 +54,16 @@ if (-not (Test-Path data/manifest.csv)) {
 .venv/Scripts/python.exe -m demo.webui
 ```
 
-页面可上传 PDF、PNG 和 JPG。PDF 使用物理页码，默认 200 DPI。页面默认选择五类基线
-`runs/device_expansion/weights/best.pt`，识别断路器、隔离器、变压器、发电机和接地开关。
-命令行显式指定该权重即可复现页面结果。页面也可选择 CLI 默认的三类权重 `runs/baseline/weights/best.pt`。
-R6 实验模型使用 `runs/core_classes_r6/device_profile.json` 和斜线、R6 拓扑选项。
+页面可上传 PDF、PNG 和 JPG。PDF 使用物理页码，默认 200 DPI。页面默认选择「R6 · 实验」模型，
+使用 `runs/core_classes_r6/device_profile.json` 和斜线、R6 拓扑选项；本机没有该配置时回退到五类基线。
+五类基线 `runs/device_expansion/weights/best.pt` 识别断路器、隔离器、变压器、发电机和接地开关，仍可在页面选择，
+命令行显式指定该权重即可复现页面结果。页面也可选择 CLI 默认的三类权重 `runs/baseline/weights/best.pt`；
+命令行默认权重不变。R6 页面结果可用下面第二条命令复现。
 Plant P1 通过页面上的专用入口打开，普通上传仍执行封存检查。
 
 ```powershell
 .venv/Scripts/python.exe -m demo.infer development --pdf drawing.pdf --page 57 --dpi 200 --weights runs/device_expansion/weights/best.pt --output outputs/webui_parity
+.venv/Scripts/python.exe -m demo.infer development --pdf drawing.pdf --page 57 --dpi 200 --device-profile runs/core_classes_r6/device_profile.json --slanted --r6-topology --output outputs/webui_parity_r6
 ```
 
 框的确认、改类、删除、新增和撤销可保存至本机 `webui_data/`。页面可导出原始拓扑 JSON、

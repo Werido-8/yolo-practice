@@ -10,7 +10,7 @@ from zipfile import ZipFile
 import numpy as np
 from fastapi.testclient import TestClient
 
-from demo import infer
+from demo import infer, webui
 from demo.dataset import save_png
 from demo.webui import EXPANDED_WEIGHTS, PROFILE, catalog, create_app
 from demo.webui_package import learning_records, merge_package
@@ -122,6 +122,8 @@ class WebUI(unittest.TestCase):
         self.enterContext(patch.object(infer, "rows", return_value=[
             {"drawing_id": "external_test", "sha256": "a" * 64, "source": ""},
         ]))
+        # Most tests exercise the page without the local R6 snapshot, so the five-class fallback applies.
+        self.enterContext(patch.object(webui, "PROFILE", self.root / "missing_profile.json"))
 
     def recognize(self, args, weights=Path("runs/device_expansion/weights/best.pt")):
         self.assertEqual(args.weights, weights)
@@ -210,6 +212,45 @@ class WebUI(unittest.TestCase):
             self.assertEqual((destination / drawing["labels"]).read_text().splitlines(), expected)
             self.assertEqual(drawing["family"], reviewed["source"]["source_group"])
             self.assertEqual(drawing["source_sha256"], reviewed["source"]["sha256"])
+
+    def install_r6_profile(self):
+        profile = self.root / "device_profile.json"
+        classes = [{"id": index, "name": name, "tag": name[:2].upper(), "status": "experimental"}
+                   for index, name in enumerate(catalog())]
+        write_json(profile, {"weights": "r6.pt", "weights_sha256": "0" * 64, "classes": classes,
+                             "model_class_ids": list(range(len(infer.EXPANDED_NAMES))),
+                             "detection": {"imgsz": 640, "tile_size": 896}})
+        self.enterContext(patch.object(webui, "PROFILE", profile))
+        return profile
+
+    def test_r6_is_the_page_default_and_baselines_stay_selectable(self):
+        profile = self.install_r6_profile()
+        meta = self.client.get("/api/catalog").json()
+        self.assertEqual(meta["default_model"], "r6")
+        self.assertEqual(list(meta["models"]), ["r6", "baseline", "cli"])
+        self.assertIn("实验", meta["models"]["r6"]["label"])
+        self.assertTrue(meta["models"]["r6"]["available"])
+        self.assertEqual(meta["models"]["baseline"]["classes"], list(infer.EXPANDED_NAMES))
+
+        def r6(args):
+            self.assertEqual(args.device_profile, profile)
+            self.assertTrue(args.slanted and args.r6_topology)
+            return self.recognize(args, infer.DEFAULT_WEIGHTS)
+
+        with patch.object(infer, "infer", side_effect=r6):
+            _, job = self.upload()
+        self.assertEqual((job["status"], job["model"]), ("done", "r6"))
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            _, job = self.upload(model="baseline")
+        self.assertEqual((job["status"], job["model"]), ("done", "baseline"))
+
+    def test_page_falls_back_to_the_five_class_baseline_without_r6(self):
+        meta = self.client.get("/api/catalog").json()
+        self.assertEqual(meta["default_model"], "baseline")
+        self.assertFalse(meta["models"]["r6"]["available"])
+
+    def test_cli_default_weights_are_unchanged(self):
+        self.assertEqual(infer.DEFAULT_WEIGHTS, Path("runs/baseline/weights/best.pt"))
 
     def test_three_class_cli_checkpoint_can_be_selected(self):
         with patch.object(infer, "infer", side_effect=lambda args: self.recognize(args, infer.DEFAULT_WEIGHTS)):
