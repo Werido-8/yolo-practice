@@ -17,7 +17,7 @@ from .dataset import COMPILATION, device_class_plan, embedded, sha256
 from .device_classes import DEVICE_CLASS_NAMES, TEXTBOOK_SHA256, load_holdout
 from .device_expansion import EXPANDED_NAMES
 from .eval_device_expansion import EXPANDED_WEIGHTS, aggregate, score_devices
-from .infer import detection, read_device_profile
+from .infer import detection, profile_detection, read_device_profile
 
 
 REFERENCE = Path("runs/core_classes_review/frozen_pages.json")
@@ -143,7 +143,8 @@ def score_page(devices, reference, names):
     return report
 
 
-def compare(cases, weights, names):
+def compare(cases, weights, names, *, model_settings=None, **detection_settings):
+    per_model = model_settings or {}
     by_split = defaultdict(dict)
     for split, case_id, image, reference in cases:
         if case_id in by_split[split]:
@@ -151,7 +152,8 @@ def compare(cases, weights, names):
         if any(not 0 <= box[0] < len(names) for box in reference):
             raise ValueError(f"Evaluation case uses a class without a configured name: {case_id}")
         by_split[split][case_id] = {
-            version: score_page(detection(image, path, CONFIDENCE, expected_names=expected_names)[0],
+            version: score_page(detection(image, path, CONFIDENCE, expected_names=expected_names,
+                                          **{**per_model.get(version, {}), **detection_settings})[0],
                                 reference, names)
             for version, (path, expected_names, _) in weights.items()
         }
@@ -174,6 +176,11 @@ def main():
     parser.add_argument("--candidate-profile", type=Path)
     parser.add_argument("--candidate-provenance", type=Path)
     parser.add_argument("--standard-check", type=Path)
+    parser.add_argument("--include-r5", action="store_true", help="Compare the eight-class R5 baseline")
+    parser.add_argument("--r6-manifest", type=Path)
+    parser.add_argument("--r6-holdout", type=Path)
+    parser.add_argument("--r6-training-check", action="store_true", help="Also evaluate full R6 training drawings")
+    parser.add_argument("--imgsz", type=int, help="Use the same input resolution for every checkpoint")
     args = parser.parse_args()
     if args.action == "freeze":
         freeze_pages(args.reference)
@@ -183,8 +190,18 @@ def main():
         parser.error("compare requires --output")
     if args.output.exists():
         raise FileExistsError(args.output)
+    if bool(args.r6_manifest) != bool(args.r6_holdout):
+        parser.error("R6 development evaluation requires --r6-manifest and --r6-holdout")
+    if args.r6_training_check and not args.r6_manifest:
+        parser.error("--r6-training-check requires the R6 manifest and frozen holdout")
     names = DEVICE_CLASS_NAMES
     weights = dict(WEIGHTS)
+    model_settings = {}
+    if args.include_r5:
+        from .r6_training import R5_NAMES, R5_SHA256, R5_WEIGHTS
+
+        names = R5_NAMES
+        weights["eight_class_r5"] = (R5_WEIGHTS, R5_NAMES, R5_SHA256)
     if bool(args.candidate_profile) != bool(args.candidate_provenance):
         parser.error("candidate evaluation requires both --candidate-profile and --candidate-provenance")
     if args.candidate_profile:
@@ -195,16 +212,23 @@ def main():
                 or provenance.get("reference_sha256") != sha256(args.reference)):
             raise ValueError("Candidate evaluation requires the recorded checkpoint from the frozen run")
         candidate_names = [item["name"] for item in classes]
-        if len(candidate_names) >= len(DEVICE_CLASS_NAMES):
-            if candidate_names[:len(DEVICE_CLASS_NAMES)] != DEVICE_CLASS_NAMES:
-                raise ValueError("The candidate profile must preserve the evaluation ID for surge_arrester")
+        shared = min(len(candidate_names), len(names))
+        if candidate_names[:shared] != names[:shared]:
+            raise ValueError("The candidate profile must preserve the evaluation class IDs")
+        if len(candidate_names) >= len(names):
             names = candidate_names
-        weights["candidate"] = (path, candidate_names, digest)
+        model_names, profile_settings = profile_detection(args.candidate_profile, classes)
+        if profile_settings:
+            model_settings["candidate"] = profile_settings
+        weights["candidate"] = (path, model_names, digest)
     for path, _, expected_digest in weights.values():
         if sha256(path) != expected_digest:
             raise ValueError(f"Eval weights differ from their recorded SHA-256: {path}")
     torch.set_num_threads(4)
-    splits = compare(frozen_pages(args.reference), weights, names)
+    settings = {"model_settings": model_settings}
+    if args.imgsz:
+        settings["imgsz"] = args.imgsz
+    splits = compare(frozen_pages(args.reference), weights, names, **settings)
     result = {
         "reference_sha256": sha256(args.reference), "confidence": CONFIDENCE, "same_class_iou": MATCH_IOU,
         "weights_sha256": {version: digest for version, (_, _, digest) in weights.items()},
@@ -214,10 +238,39 @@ def main():
         "splits": splits,
     }
     if args.standard_check:
-        splits.update(compare(standard_checks(args.standard_check), weights, names))
+        splits.update(compare(standard_checks(args.standard_check), weights, names, **settings))
         result["standard_check_sha256"] = sha256(args.standard_check / "scenes.jsonl")
+    if args.r6_manifest:
+        from .r6_training import MODEL_ID, NAMES, normalize_current_transformers, r6_drawings
+
+        manifest_hash, holdout_hash = sha256(args.r6_manifest), sha256(args.r6_holdout)
+        if (names != NAMES or not args.candidate_provenance
+                or provenance.get("r6_manifest_sha256") != manifest_hash
+                or provenance.get("r6_development_holdout_sha256") != holdout_hash):
+            raise ValueError("R6 evaluation input must match the candidate training provenance")
+        drawings = r6_drawings(args.r6_manifest, args.r6_holdout)
+        val_cases = (("r6_family_development", name, image, boxes)
+                     for split, name, _, image, boxes in drawings if split == "val")
+        splits.update(compare(val_cases, weights, names, **settings))
+        if args.r6_training_check:
+            from .catalog_real import ROOT
+            from .core_classes_data import reviewed_drawings
+
+            original, _, _, _ = reviewed_drawings(ROOT)
+            train_cases = []
+            for split, name, _, image, boxes in drawings:
+                if split == "train" and any(box[0] in MODEL_ID for box in boxes):
+                    normalized, _ = normalize_current_transformers(image, boxes)
+                    train_cases.append(("r6_training_diagnostic", name, image,
+                                        [box for box in normalized if box[0] in MODEL_ID]))
+            train_cases.extend(("r6_legacy_training_diagnostic", row["drawing_id"], image, boxes)
+                               for row, image, boxes in original)
+            splits.update(compare(train_cases, {"candidate": weights["candidate"]}, names, **settings))
+        result.update(r6_manifest_sha256=manifest_hash, r6_development_holdout_sha256=holdout_hash)
     if args.candidate_provenance:
         result["candidate_provenance_sha256"] = sha256(args.candidate_provenance)
+    if model_settings or args.imgsz:
+        result["detection"] = settings
     write_json(args.output, result)
     print(json.dumps({split: data["overall"] for split, data in splits.items()}, indent=2))
 

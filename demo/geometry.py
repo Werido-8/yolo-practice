@@ -108,7 +108,7 @@ def inspect_intersections(strokes, ink, blocked, tolerance):
     return joins
 
 
-def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
+def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=(), *, ink=None, faint_ink=None):
     ports = []
     conflicts = []
     matches = defaultdict(list)
@@ -121,7 +121,7 @@ def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
     }
     for line in strokes:
         for i, end in enumerate(line.ends):
-            if (line.id, i) in junction_endpoints:
+            if ink is None and (line.id, i) in junction_endpoints:
                 continue
             along, across = end[line.axis], end[1-line.axis]
             candidates = []
@@ -130,7 +130,33 @@ def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
                 face = box[line.axis + 2*(1-i)]
                 distance = (face - along) * (1 if i else -1)
                 cross_min, cross_max = box[1-line.axis], box[3-line.axis]
-                if 0 <= distance <= limit and cross_min <= across <= cross_max:
+                if not cross_min <= across <= cross_max:
+                    continue
+                point = (face, across) if line.axis == 0 else (across, face)
+                side = (("right", "left") if line.axis == 0 else ("bottom", "top"))[i]
+                if ink is not None and limit < distance <= 2 * limit:
+                    from .r6_topology import drawout_contact
+
+                    target = tuple(map(round, point))
+                    evidence = faint_ink if line.id.startswith("f") else ink
+                    if (evidence is not None and drawout_contact(evidence, line.axis, end, face, limit // 6)
+                            and not any(box_intersects(other["bbox_px"], end, target)
+                                        for other in devices if other["id"] != device["id"])):
+                        candidates.append((device["id"], side, point, "drawout_contact"))
+                    continue
+                if 0 <= distance <= limit:
+                    if ink is not None:
+                        from .r6_topology import ink_face_contact
+
+                        evidence = faint_ink if line.id.startswith("f") else ink
+                        target = tuple(map(round, point))
+                        if not ink_face_contact(evidence, blocked, line.axis, end, face):
+                            continue
+                        if any(box_intersects(other["bbox_px"], end, target)
+                               for other in devices if other["id"] != device["id"]):
+                            continue
+                        candidates.append((device["id"], side, point, "device_face_tangent"))
+                        continue
                     # Extend the tangent to the box, but require its first mask
                     # hit to be in this symbol's padding, not an intervening box.
                     step = 1 if i else -1
@@ -140,17 +166,16 @@ def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
                         if (blocked[across, pos] if line.axis == 0 else blocked[pos, across])
                     ]
                     if hits and abs(hits[0] - face_pixel) <= limit // 2 + 1:
-                        point = (face, across) if line.axis == 0 else (across, face)
-                        side = (("right", "left") if line.axis == 0 else ("bottom", "top"))[i]
-                        candidates.append((device["id"], side, point))
+                        candidates.append((device["id"], side, point, None))
             if len(candidates) == 1:
-                device_id, side, point = candidates[0]
-                matches[device_id, side].append((point, line.id, end))
+                device_id, side, point, kind = candidates[0]
+                matches[device_id, side].append((point, line.id, end, kind))
             elif candidates:
                 conflicts.append({"xy_px": end, "line_id": line.id, "status": "uncertain",
-                                  "reason": "multiple_device_faces", "faces": candidates})
+                                  "reason": "multiple_device_faces",
+                                  "faces": [candidate[:3] for candidate in candidates]})
     for device_id, side, point, line_id, end in slanted_contacts:
-        matches[device_id, side].append((point, line_id, end))
+        matches[device_id, side].append((point, line_id, end, None))
     for device in devices:
         d = device["id"]
         sides = [side for side in ("left", "right", "top", "bottom") if (d, side) in matches]
@@ -169,8 +194,10 @@ def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
             port = {"id": f"{d}_{side}", "device_id": d, "side": side,
                     "xy_px": default[side], "status": "unconnected"}
             if len(found) == 1:
-                point, line_id, end = found[0]
+                point, line_id, end, kind = found[0]
                 port.update(xy_px=point, line_id=line_id, line_endpoint_px=end, status="candidate")
+                if kind == "drawout_contact":
+                    port["contact_evidence"] = kind
             elif found:
                 port.update(status="uncertain", candidate_line_ids=[match[1] for match in found])
                 conflicts.append({"port_id": port["id"], "status": "uncertain",
@@ -178,6 +205,11 @@ def attach_ports(devices, strokes, joins, blocked, limit, slanted_contacts=()):
                                   "line_ids": port["candidate_line_ids"]})
             ports.append(port)
     return ports, conflicts
+
+
+def box_intersects(bounds, a, b):
+    x0, y0, x1, y1 = map(round, bounds)
+    return cv2.clipLine((x0, y0, x1 - x0 + 1, y1 - y0 + 1), a, b)[0]
 
 
 def wire_support(line, probabilities):
@@ -190,11 +222,21 @@ def wire_support(line, probabilities):
 
 
 def topology(image, devices, vector=None, wire_probability=None, relation_model=None, *,
-             slanted=False, slanted_vectors=None):
+             slanted=False, slanted_vectors=None, r6=False):
     height, width = image.shape[:2]
     scale = max(1, round(min(width, height) / 750))
     ink = ink_mask(image)
-    paths, blocked = cut_devices(vector if vector is not None else ink, devices, 2*scale)
+    layout = None
+    frame_mask = None
+    if r6:
+        from .r6_topology import page_frame
+
+        frame_mask, layout = page_frame(ink, scale)
+        ink = cv2.subtract(ink, frame_mask)
+    path_ink = cv2.subtract(vector, frame_mask) if vector is not None and r6 else vector
+    paths, blocked = cut_devices(path_ink if path_ink is not None else ink, devices, scale if r6 else 2*scale)
+    if r6:
+        blocked = cv2.bitwise_or(blocked, frame_mask)
     strokes = find_strokes(paths, 11*scale)
     support = {}
     rejected = []
@@ -215,6 +257,22 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
         strokes, joins, relations = evaluate_relations(
             strokes, joins, paths, visible, blocked, scale, relation_model, wire_probability
         )
+    recovered = []
+    faint_ink = None
+    if r6 and vector is None:
+        from .r6_topology import recover_faint_drops
+
+        recovered, faint_visible, relaxed_ink = recover_faint_drops(image, strokes, blocked, scale)
+        if wire_probability is not None:
+            recovered = [line for line in recovered if wire_support(line, wire_probability) >= 0.60]
+        if recovered:
+            detected = {line.id for line in recovered}
+            for join in inspect_intersections([*strokes, *recovered], faint_visible, blocked, scale):
+                if detected.intersection(join["line_ids"]):
+                    join.update(id=f"j{len(joins)+1}", evidence={"type": "continuous_low_contrast_ink"})
+                    joins.append(join)
+            faint_ink = cv2.subtract(relaxed_ink, frame_mask)
+            strokes.extend(recovered)
     angled = []
     contacts = []
     if slanted:
@@ -225,7 +283,8 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
         for join in angled_joins:
             join["id"] = f"j{len(joins)+1}"
             joins.append(join)
-    ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale, contacts)
+    ports, conflicts = attach_ports(devices, strokes, joins, blocked, 6*scale, contacts,
+                                    ink=ink if r6 else None, faint_ink=faint_ink)
 
     all_strokes = [*strokes, *angled]
     parents = {stroke.id: stroke.id for stroke in all_strokes}
@@ -265,8 +324,8 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
             net["port_ids"].append(port["id"])
             connections.append({"port_id": port["id"], "net_id": net["id"], "status": "candidate",
                                 "evidence_line_id": port["line_id"]})
-            if port["line_id"].startswith("a"):
-                connections[-1]["evidence"] = {"type": "ink", "kind": "device_face_tangent",
+            if port["line_id"].startswith("a") or r6:
+                connections[-1]["evidence"] = {"type": "ink", "kind": port.get("contact_evidence", "device_face_tangent"),
                                                "contact_points_px": [port["line_endpoint_px"], port["xy_px"]]}
     method = "pdf_vector_orthogonal" if vector is not None else "raster_orthogonal"
     lines = [
@@ -280,6 +339,12 @@ def topology(image, devices, vector=None, wire_probability=None, relation_model=
                  for s in angled)
     result = {"devices": devices, "ports": ports, "lines": lines, "junctions": joins,
               "nets": nets, "connections": connections, "conflicts": conflicts}
+    if r6:
+        result["page_layout"] = layout
+        recovered_ids = {line.id for line in recovered}
+        for line in lines:
+            if line["id"] in recovered_ids:
+                line["evidence"] = {"type": "continuous_low_contrast_ink"}
     if relations is not None:
         result["line_relations"] = relations
     if wire_probability is not None:

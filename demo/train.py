@@ -15,13 +15,14 @@ from .dataset import sha256
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--epochs", type=int, default=24)
+    parser.add_argument("--epochs", type=int)
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--name", default="baseline")
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--expanded", action="store_true")
     variants.add_argument("--device-classes", action="store_true")
     variants.add_argument("--core-classes", action="store_true")
+    variants.add_argument("--r6-dataset", type=Path, help="Prepared R6 dataset with frozen family holdout")
     args = parser.parse_args()
     run = Path("runs") / args.name
     dataset = Path("data/expanded_devices" if args.expanded else "data")
@@ -46,7 +47,15 @@ def main():
         weights, _, expected_sha256 = WEIGHTS["six_class"]
         if sha256(weights) != expected_sha256:
             raise ValueError("R5 initialization differs from the recorded six-class checkpoint")
-    options = dict(data=str((dataset / "data.yaml").resolve()), epochs=args.epochs,
+    if args.r6_dataset:
+        from .r6_training import CONFIG, R5_SHA256, R5_WEIGHTS, R6Trainer, validate_prepared as validate_r6
+
+        dataset = args.r6_dataset
+        summary = validate_r6(dataset)
+        weights = R5_WEIGHTS
+        if sha256(weights) != R5_SHA256:
+            raise ValueError("R6 initialization differs from the recorded R5 checkpoint")
+    options = dict(data=str((dataset / "data.yaml").resolve()), epochs=24 if args.epochs is None else args.epochs,
                    imgsz=512, batch=4, workers=0, device="cpu", seed=42,
                    project=str(run.parent.resolve()), name=run.name, exist_ok=True,
                    patience=8, optimizer="AdamW", lr0=0.001, mosaic=0, mixup=0,
@@ -55,6 +64,10 @@ def main():
                    val=True, save=True, amp=False)
     if args.core_classes:
         options.update(deterministic=True, warmup_epochs=2.0)
+    if args.r6_dataset:
+        options.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+        if args.epochs is not None:
+            options["epochs"] = args.epochs
     torch.set_num_threads(args.threads)
     print(f"torch={torch.__version__} ultralytics={ultralytics.__version__} "
           f"cuda={torch.cuda.is_available()} torch_threads={torch.get_num_threads()}", flush=True)
@@ -74,14 +87,39 @@ def main():
                           data_sha256=summary["data_sha256"], real_manifest_sha256=summary["real_manifest_sha256"],
                           synthetic_scenes_sha256=summary["synthetic_scenes_sha256"],
                           reference_sha256=summary["reference_sha256"])
+    if args.r6_dataset:
+        provenance.update(validation_role="p057_p059_internal_checkpoint_selection",
+                          dataset_summary_sha256=sha256(dataset / "dataset_summary.json"),
+                          training_config_sha256=sha256(CONFIG),
+                          reference_sha256=summary["reference_sha256"],
+                          r6_manifest_sha256=summary["manifest_sha256"],
+                          r6_development_holdout_sha256=summary["development_holdout_sha256"],
+                          development_role="post_training_only_frozen_source_family",
+                          model_class_ids=summary["model_class_ids"],
+                          checkpoint_initialization="r5_weights_with_class_rows_0_to_7_preserved")
     run.mkdir(parents=True, exist_ok=False)
     record = run / "provenance.json"
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     started = perf_counter()
-    YOLO(weights).train(**options)
+    if args.r6_dataset:
+        from .r6_training import inference_tile_size, validation_metrics, write_profile
+
+        model = YOLO(weights)
+        metrics = model.train(trainer=R6Trainer, **options)
+        provenance["best_selection_by_class"] = validation_metrics(metrics)
+        development = model.val(data=options["data"], split="test", imgsz=options["imgsz"],
+                                batch=options["batch"], device="cpu", workers=0, plots=False,
+                                project=options["project"], name=f"{run.name}_development", exist_ok=False)
+        provenance["best_validation_by_class"] = validation_metrics(development)
+    else:
+        YOLO(weights).train(**options)
     best = run / "weights/best.pt"
     provenance.update(status="completed", elapsed_seconds=round(perf_counter() - started, 2),
                       best_sha256=sha256(best))
+    if args.r6_dataset:
+        write_profile(run / "device_profile.json", best, provenance["best_sha256"],
+                      provenance["best_validation_by_class"], options["imgsz"],
+                      inference_tile_size(dataset))
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
 
 

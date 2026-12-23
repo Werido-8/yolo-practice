@@ -1,0 +1,16 @@
+{
+  "epochs": 60,
+  "patience": 12,
+  "imgsz": 640,
+  "batch": 8,
+  "seed": 42,
+  "lr0": 0.001,
+  "lrf": 0.1,
+  "warmup_epochs": 2.0,
+  "translate": 0.04,
+  "scale": 0.1,
+  "hsv_v": 0.08,
+  "close_mosaic": 0,
+  "cos_lr": true,
+  "deterministic": true
+}

@@ -275,7 +275,8 @@ def draw_evidence(output, image, result):
 
     panel = cv2.addWeighted(image, 0.45, np.full_like(image, 255), 0.55, 0)
     scale = max(1, round(max(image.shape[:2]) / 1000))
-    colors = {"vector": (170, 65, 160), "ink": (190, 95, 25)}
+    colors = {"vector": (170, 65, 160), "ink": (190, 95, 25),
+              "continuous_low_contrast_ink": (125, 115, 20)}
     for line in result["lines"]:
         evidence = line.get("evidence")
         if evidence is None:

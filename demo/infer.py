@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import platform
+import re
 from pathlib import Path
 
 os.environ.setdefault("YOLO_CONFIG_DIR", str(Path(".venv/ultralytics").resolve()))
@@ -47,16 +48,34 @@ def read_device_profile(path):
     return weights, classes
 
 
-def detection(image, weights, conf, expected_names=None):
+def profile_detection(path, classes):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    names = [item["name"] for item in classes]
+    settings = dict(profile.get("detection", {}))
+    model_class_ids = profile.get("model_class_ids")
+    if model_class_ids is not None:
+        if (not all(type(key) is int and 0 <= key < len(names) for key in model_class_ids)
+                or sorted(set(model_class_ids)) != model_class_ids
+                or model_class_ids[:len(EXPANDED_NAMES)] != list(range(len(EXPANDED_NAMES)))):
+            raise ValueError("The device profile contains invalid model class IDs")
+        settings["class_ids"] = model_class_ids
+        names = [names[key] for key in model_class_ids]
+    return names, settings
+
+
+def detection(image, weights, conf, expected_names=None, *, imgsz=512, tile_size=512, class_ids=None):
     model = YOLO(weights)
     names = [model.names[i] for i in range(len(model.names))]
     allowed = (NAMES, EXPANDED_NAMES) if expected_names is None else (expected_names,)
     if names not in allowed:
         raise ValueError(f"Unexpected model classes: {model.names}")
+    ids = range(len(names)) if class_ids is None else class_ids
+    if len(ids) != len(names):
+        raise ValueError("The model's classes do not match the configured ID mapping")
     h, w = image.shape[:2]
-    tiles = list(windows(w, h))
+    tiles = list(windows(w, h, size=tile_size, overlap=tile_size // 4))
     patches = [image[y0:y1, x0:x1] for x0, y0, x1, y1 in tiles]
-    results = model.predict(patches, stream=True, imgsz=512, conf=conf, iou=0.5,
+    results = model.predict(patches, stream=True, imgsz=imgsz, conf=conf, iou=0.5,
                             device="cpu", batch=4, verbose=False)
     boxes, scores, classes = [], [], []
     for patch, (x0, y0, x1, y1) in zip(results, tiles, strict=True):
@@ -73,7 +92,7 @@ def detection(image, weights, conf, expected_names=None):
     if not boxes:
         return [], [], tiles
     kept = batched_nms(torch.tensor(boxes), torch.tensor(scores), torch.tensor(classes), 0.45)
-    devices = [{"id": f"d{i+1}", "class_id": classes[k], "class": names[classes[k]],
+    devices = [{"id": f"d{i+1}", "class_id": ids[classes[k]], "class": names[classes[k]],
                 "bbox_px": [round(v, 3) for v in boxes[k]], "confidence": round(scores[k], 5)}
                for i, k in enumerate(kept.tolist())]
     ious = box_iou(torch.tensor([d["bbox_px"] for d in devices]),
@@ -113,7 +132,7 @@ def inference_overlays(output, image, result, classes):
             x0, y0, x1, y1 = map(round, device["bbox_px"])
             caption = device["id"]
             if name == "devices.png":
-                tag = classes[device["class_id"]]["tag"]
+                tag = ("TV" if device.get("class_evidence") else classes[device["class_id"]]["tag"])
                 caption = f'{caption} {tag} {device["confidence"]:.2f}'
             color = (136, 92, 30)
             cv2.rectangle(panel, (x0, y0), (x1, y1), color, scale)
@@ -127,6 +146,19 @@ def inference_overlays(output, image, result, classes):
 
 def test_row():
     return next(row for row in rows() if row["drawing_id"] == "external_test")
+
+
+def plant_p1_source():
+    """Return the authorized local plant page source checked against the local manifest."""
+    row = test_row()
+    expected = row.get("sha256", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("The local manifest has no reviewed plant P1 SHA-256")
+    source = Path(row["source"]).resolve()
+    source_hash = sha256(source)
+    if source_hash != expected:
+        raise ValueError("The authorized plant P1 source differs from the reviewed source")
+    return source, source_hash
 
 
 def development_source_hash(source):
@@ -146,6 +178,9 @@ def infer(args):
     angled_vectors = None
     slanted_only = False
     slanted = getattr(args, "slanted", False)
+    r6_topology = getattr(args, "r6_topology", False)
+    plant_p1 = getattr(args, "plant_p1_development", False)
+    tv_text = []
     if args.drawing:
         draw, = [row for row in device_plan(expanded=True)[0] if row["drawing_id"] == args.drawing]
         source = Path(draw["source"])
@@ -163,8 +198,14 @@ def infer(args):
     else:
         source = args.pdf
         page_number = args.page
-        source_hash = sha256(source) if args.final else development_source_hash(source)
-        role = getattr(args, "dataset_role", "final_test" if args.final else "development_pdf")
+        if plant_p1:
+            if args.final or page_number != 1 or args.clip is not None:
+                raise ValueError("Plant development comparison requires the full physical page 1")
+            source, source_hash = plant_p1_source()
+            role = "development_plant_p1"
+        else:
+            source_hash = sha256(source) if args.final else development_source_hash(source)
+            role = getattr(args, "dataset_role", "final_test" if args.final else "development_pdf")
         expected_source_hash = getattr(args, "expected_source_hash", None)
         if expected_source_hash is not None and source_hash != expected_source_hash:
             raise ValueError("The qualitative source differs from the frozen SHA-256")
@@ -175,6 +216,13 @@ def infer(args):
             page = doc[page_number-1]
             image, vector, metadata = render_page(page, args.dpi, args.clip, args.line_mode,
                                                    allow_slanted_only=slanted)
+            if r6_topology:
+                from .r6_topology import TV_WORD
+
+                to_pixels = ~pymupdf.Matrix(*metadata["original_to_pdf_pt"])
+                tv_text = [tuple(pymupdf.Point((x0+x1)/2, (y0+y1)/2) * to_pixels)
+                           for x0, y0, x1, y1, word, *_ in page.get_text("words")
+                           if TV_WORD.fullmatch(word)]
             if slanted and vector is not None:
                 from .slanted import is_slanted, pdf_segments
 
@@ -188,12 +236,16 @@ def infer(args):
     height, width = image.shape[:2]
     device_profile = getattr(args, "device_profile", None)
     weights, classes = read_device_profile(device_profile) if device_profile else (args.weights, None)
-    class_names = [item["name"] for item in classes] if classes is not None else None
+    class_names, settings = profile_detection(device_profile, classes) if device_profile else (None, {})
     weights_hash = sha256(weights)
-    devices, conflicts, tiles = detection(image, weights, args.conf, class_names)
+    devices, conflicts, tiles = detection(image, weights, args.conf, class_names, **settings)
     suppressed = []
     if classes is not None:
         devices, conflicts, suppressed = suppress_unlearned_classes(devices, conflicts, classes)
+    if r6_topology:
+        from .r6_topology import resolve_voltage_transformers
+
+        devices, conflicts = resolve_voltage_transformers(image, devices, conflicts, tv_text)
     wire_weights = getattr(args, "wire_weights", None)
     probability = None
     if wire_weights is not None and vector is None:
@@ -207,7 +259,7 @@ def infer(args):
 
         relation_model = load_relation_model(relation_weights)
     result = topology(image, devices, vector, probability, relation_model, slanted=slanted,
-                      slanted_vectors=angled_vectors)
+                      slanted_vectors=angled_vectors, r6=r6_topology)
     result["conflicts"].extend(conflicts)
     result.update(schema_version=1, source={
         "path": source.as_posix(), "sha256": source_hash, "page": page_number, "page_count": page_total,
@@ -229,6 +281,10 @@ def infer(args):
     if slanted:
         result["inference"]["slanted"] = {"enabled": True,
                                            "path_evidence": "vector" if angled_vectors is not None else "ink"}
+    if settings:
+        result["inference"]["detection"] = settings
+    if r6_topology:
+        result["inference"]["r6_topology"] = {"enabled": True}
     result["scope"] = "static drawing connection candidates; equipment interiors are open in this graph"
     if relation_weights is not None:
         from .line_relations import THRESHOLD
@@ -318,6 +374,7 @@ def inference_options(parser, experimental=False):
         weights.add_argument("--core-classes", dest="device_profile", action="store_const",
                              const=CORE_CLASSES_PROFILE, help="Use the optional eight-class device checkpoint")
         parser.add_argument("--slanted", action="store_true", help="Trace visible non-orthogonal conductors")
+        parser.add_argument("--r6-topology", action="store_true", help="Use R6 topology and device conflict evidence")
         parser.add_argument("--wire-weights", type=Path,
                             help="Optionally filter raster strokes with experimental WireNet weights")
         parser.add_argument("--relation-weights", type=Path, help="Enable experimental local line relations")
@@ -335,6 +392,8 @@ def main():
     sources = development.add_mutually_exclusive_group(required=True)
     sources.add_argument("--drawing", help="Frozen development drawing ID from data/manifest.csv")
     sources.add_argument("--pdf", type=Path)
+    sources.add_argument("--plant-p1-development", action="store_true",
+                         help="Use the explicitly released local plant page 1 for development")
     development.add_argument("--output", type=Path, required=True)
     inference_options(development, experimental=True)
     freeze = actions.add_parser("freeze-test")
