@@ -192,7 +192,7 @@ def legacy_additions(root=ROOT):
     return spec.get("legacy_r5_additions", {})
 
 
-def collect(root=ROOT):
+def collect(root=ROOT, legacy_same_family_selection=False):
     """All real drawings as (split, name, family, image, boxes, origin)."""
     check_catalog()
     _, r7 = r7_manifest(root)
@@ -227,13 +227,28 @@ def collect(root=ROOT):
     names = [item[1] for item in out]
     if len(names) != len(set(names)):
         raise ValueError("A drawing appears in more than one R7 source")
-    dev = {item[2] for item in out if item[0] == "development"}
-    if dev & {item[2] for item in out if item[0] == "train"}:
-        raise ValueError("A development family is present in the training data")
-    sel = {item[2] for item in out if item[0] == "selection" and item[5] == "r7_selection"}
-    if sel & {item[2] for item in out if item[0] == "train"}:
-        raise ValueError("An independent selection family is present in the training data")
+    check_family_splits(out, legacy_same_family_selection)
     return out
+
+
+def check_family_splits(drawings, legacy_same_family_selection=False):
+    """Development and checkpoint-selection families must not occur in training.
+
+    drawings: (split, name, family, ...) tuples. The legacy flag reproduces the frozen R7 build only, whose
+    selection set also held same-family pages (MNS-E, SFG, P57/P59); then only the independent R7 selection
+    subset is checked, as R7 did.
+    """
+    train = {item[2] for item in drawings if item[0] == "train"}
+    overlap = sorted({item[2] for item in drawings if item[0] == "development"} & train)
+    if overlap:
+        raise ValueError(f"Development families also occur in training: {', '.join(overlap)}")
+    selection = [item for item in drawings if item[0] == "selection"]
+    if legacy_same_family_selection:
+        selection = [item for item in selection if item[5] == "r7_selection"]
+    overlap = sorted({item[2] for item in selection} & train)
+    if overlap:
+        raise ValueError(f"Checkpoint-selection families also occur in training: {', '.join(overlap)}. "
+                         "Selection must be family-disjoint; --legacy-r7-selection only reproduces the frozen R7 build")
 
 
 def cap_synthetic(tiles, real_counts, share=SYNTHETIC_SHARE, seed=42):
@@ -280,10 +295,10 @@ def exhaustive_drawings(root=ROOT):
             if row["split"] == "train" and row["exhaustive_classes"] == "all_enabled"}
 
 
-def prepare(output, synthetic=False, background=True, root=ROOT):
+def prepare(output, synthetic=False, background=True, root=ROOT, legacy_same_family_selection=False):
     if output.exists():
         raise FileExistsError(output)
-    drawings = collect(root)
+    drawings = collect(root, legacy_same_family_selection)
     complete = exhaustive_drawings(root) if background else set()
     plan, real = [], {split: Counter() for split in SPLITS}
     for split, name, family, image, boxes, origin in drawings:
@@ -466,6 +481,9 @@ def main():
     parser.add_argument("--dataset", type=Path, help="Prepared R7 dataset used by --profile-run")
     parser.add_argument("--synthetic", action="store_true", help="Mix the capped, aligned synthetic pack")
     parser.add_argument("--no-background", action="store_true", help="Omit label-free hard-negative tiles")
+    parser.add_argument("--legacy-r7-selection", action="store_true",
+                        help="Legacy: reproduce the frozen R7 build, whose selection set held same-family pages. "
+                             "New rounds must use a family-disjoint selection set")
     args = parser.parse_args()
     if args.profile_run:
         if not args.dataset:
@@ -474,7 +492,8 @@ def main():
         return
     if not args.output:
         parser.error("dataset preparation requires --output")
-    print(prepare(args.output, synthetic=args.synthetic, background=not args.no_background))
+    print(prepare(args.output, synthetic=args.synthetic, background=not args.no_background,
+                  legacy_same_family_selection=args.legacy_r7_selection))
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ R7 新来源留出（GM_SGCC_SD）在合成对照（20 轮）时已用于"是否
 
 ```powershell
 .venv/Scripts/python.exe -m demo.r7_data build                       # 冻结后重建清单，记录 split_freeze_sha256
-.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_main            # 真实 + 无框难负样本
-.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_syn --synthetic --no-background   # 合成对照组
-.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_real --no-background              # 纯真实对照组
+.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_main --legacy-r7-selection            # 真实 + 无框难负样本
+.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_syn --synthetic --no-background --legacy-r7-selection   # 合成对照组
+.venv/Scripts/python.exe -m demo.r7_training --output runs/r7_dataset_real --no-background --legacy-r7-selection              # 纯真实对照组
 .venv/Scripts/python.exe -m demo.train --r7-dataset runs/r7_dataset_main --name core_classes_r7 --threads 8
 .venv/Scripts/python.exe -m demo.r7_training --profile-run runs/core_classes_r7 --dataset runs/r7_dataset_main
 .venv/Scripts/python.exe -m demo.eval_r7 --candidate r7=runs/core_classes_r7/device_profile.json --output runs/r7_data/eval_r7_final.json
@@ -127,3 +127,5 @@ R6 留出不评负荷开关和接触器，原因见数据说明第 5 节。
 - **影响：** 选出的检查点（第 65 轮）可能偏向这些图族，选权指标也偏乐观。
 - **留出结果不受影响：** 第 3 节的留出结果（R6 留出组 KUNYOU/SEC18C、R7 新来源留出 GM_SGCC_SD）与训练图族不相交，并已在轻量复核中独立复算一致。
 - **R8 起的要求：** 选权集必须与训练集按图族完全不相交。同族页只能作诊断，不得用于选权或早停。
+- **构建检查：** 数据构建（`check_family_splits`）现在默认强制这一点：任何选权图族或开发图族出现在训练集里，构建都会报错，并列出重叠的图族。
+  `--legacy-r7-selection` 是遗留选项，只用于按原样复现已冻结的 R7 构建（第 1 节命令）；开启后只检查 R7 的独立选权子集。新一轮不得使用。

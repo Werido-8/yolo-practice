@@ -13,7 +13,7 @@ from demo.dataset import sha256
 from demo.eval_r7 import scored_classes
 from demo.infer import profile_detection, read_device_profile
 from demo.r7_data import SELECTION_SAME_FAMILY, class_names, disposition
-from demo.r7_training import (background_tiles, DEFERRED_CLASS_IDS, MODEL_CLASS_IDS, MODEL_ID, MODEL_NAMES, NAMES, NEW_CLASS_IDS,
+from demo.r7_training import (background_tiles, check_family_splits, DEFERRED_CLASS_IDS, MODEL_CLASS_IDS, MODEL_ID, MODEL_NAMES, NAMES, NEW_CLASS_IDS,
                               SYNTHETIC_NAME_MAP, R7Trainer, align_synthetic, cap_synthetic, trim_leads,
                               write_profile)
 
@@ -118,6 +118,22 @@ class R7TrainingTest(unittest.TestCase):
             self.assertGreater(image[y0:y1, x0:x1].min(axis=2).__lt__(160).mean(), 0.03)
         self.assertEqual(background_tiles(np.full((2000, 2000, 3), 255, np.uint8), boxes), [])
         self.assertEqual(background_tiles(image, []), [])
+
+    def test_selection_families_must_be_disjoint_from_training(self):
+        drawings = [("train", "a1", "FAM_A", None, [], "r7_train"),
+                    ("selection", "b1", "FAM_B", None, [], "r7_selection"),
+                    ("development", "c1", "FAM_C", None, [], "r7_holdout_r7")]
+        check_family_splits(drawings)
+        same_family = [*drawings, ("selection", "a2", "FAM_A", None, [], "r7_selection_same_family")]
+        with self.assertRaisesRegex(ValueError, "Checkpoint-selection families also occur in training: FAM_A"):
+            check_family_splits(same_family)
+        check_family_splits(same_family, legacy_same_family_selection=True)
+        independent = [*drawings, ("selection", "a3", "FAM_A", None, [], "r7_selection")]
+        with self.assertRaisesRegex(ValueError, "FAM_A"):
+            check_family_splits(independent, legacy_same_family_selection=True)
+        with self.assertRaisesRegex(ValueError, "Development families also occur in training: FAM_A"):
+            check_family_splits([*drawings, ("development", "a4", "FAM_A", None, [], "r6_holdout")],
+                                legacy_same_family_selection=True)
 
     def test_scored_classes_respect_partial_pages_and_deferred_ids(self):
         self.assertEqual(scored_classes({"exhaustive_classes": "motor,contactor"}), {9, 15})
