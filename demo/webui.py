@@ -55,6 +55,7 @@ PROGRESS_ZH = {
 }
 ERRORS_ZH = {
     "The confirmed final test PDF is sealed": "该图纸属于封存的最终测试集，不能打开。",
+    infer.SEAL_UNAVAILABLE: "本地清单缺少封存测试集登记，无法排除封存图纸，已拒绝。",
     "An image uses page 1, without a PDF clip or vector extraction": "图片只有第 1 页。",
     "Could not decode the source image": "无法读取图片，请检查文件格式或文件是否损坏。",
     "The local manifest has no reviewed plant P1 SHA-256": "本地清单缺少已核验的厂内 P1 图纸指纹。",
@@ -406,7 +407,7 @@ def create_app(root=DATA):
             try:
                 return export_package(root, classes)
             except ValueError as error:
-                raise HTTPException(409, str(error)) from error
+                raise HTTPException(409, ERRORS_ZH.get(str(error), str(error))) from error
 
     @app.get("/api/learning-records")
     def learning():

@@ -244,6 +244,7 @@ class WebUI(unittest.TestCase):
             {"kind": "delete", "id": "d2"},
             {"kind": "undo"},
             {"kind": "add", "id": "manual", "class": "unknown", "bbox_px": [0, 0, 10, 10]},
+            {"kind": "confirm", "id": "d3"},
         ]})
         self.assertEqual(saved.status_code, 200)
         reply = self.client.post("/api/exports")
@@ -259,7 +260,7 @@ class WebUI(unittest.TestCase):
             self.assertEqual(record["source"]["sha256"], drawing["source_sha256"])
             self.assertEqual(record["source"]["source_group"], drawing["family"])
             self.assertEqual(record["model"], "baseline")
-            self.assertEqual(len(record["actions"]), 5)
+            self.assertEqual(len(record["actions"]), 6)
             self.assertTrue(all(action["timestamp"] for action in record["actions"]))
             self.assertEqual(package.read(drawing["image"]), self.png.read_bytes())
             self.assertEqual(package.read(drawing["labels"]).decode(), self.client.get(path + "/files/labels.txt").text)
@@ -272,6 +273,65 @@ class WebUI(unittest.TestCase):
         self.assertEqual(row["counts"], {"circuit_breaker": 1, "motor": 1, "disconnector": 1})
         self.assertNotIn("unknown", merged["training_names"])
         self.assertEqual(row["unresolved_instances"], 1)
+        self.assertEqual(result["skipped"], [])
+
+    def test_merge_holds_partly_reviewed_page_without_base_row(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            path, _ = self.upload()
+        saved = self.client.put(path + "/review", json={"revision": 0, "actions": [{"kind": "confirm", "id": "d1"}]})
+        self.assertEqual(saved.json()["progress"]["remaining"], 2)
+        package = Path(self.client.post("/api/exports").json()["path"])
+        merged = merge_package(package, self.root / "next", [])
+        self.assertEqual((merged["drawings"], merged["merged_review_revisions"]), ([], {}))
+        held, = merged["held_reviews"]
+        self.assertEqual((held["base_drawing"], held["review_progress"]["remaining"]), (None, 2))
+        self.assertEqual(list((self.root / "next").rglob("*.txt")), [])
+
+    def test_export_skips_and_reports_malformed_record(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            good, _ = self.upload()
+            self.png = self.root / "second.png"
+            save_png(self.png, np.zeros((100, 120, 3), dtype=np.uint8))
+            bad, _ = self.upload()
+        for path in (good, bad):
+            self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": []}).status_code, 200)
+        reviews = sorted((self.root / "storage" / "reviews").glob("*.json"))
+        self.assertEqual(len(reviews), 2)
+        damaged = read_json(reviews[1])
+        damaged["actions"] = [{"kind": "undo"}, {"kind": "delete", "id": "missing"}]
+        write_json(reviews[1], damaged)
+        reply = self.client.post("/api/exports")
+        self.assertEqual(reply.status_code, 201, reply.text)
+        result = reply.json()
+        self.assertEqual(result["drawings"], 1)
+        self.assertEqual([item["review"] for item in result["skipped"]], [reviews[1].stem])
+        self.assertIn("Malformed review record", result["skipped"][0]["reason"])
+        with ZipFile(result["path"]) as package:
+            self.assertEqual(json.loads(package.read("stats.json"))["skipped"], result["skipped"])
+        damaged["actions"] = [{"kind": "confirm", "id": "missing"}]
+        write_json(reviews[1], damaged)
+        reviews[0].unlink()
+        reply = self.client.post("/api/exports")
+        self.assertEqual(reply.status_code, 409, reply.text)
+
+    def test_missing_seal_registry_fails_closed_for_upload_export_and_merge(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            path, _ = self.upload()
+        self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": [{"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}).status_code, 200)
+        package = Path(self.client.post("/api/exports").json()["path"])
+        jobs = len(list((self.root / "storage" / "jobs").iterdir()))
+        for registry in ([], [{"drawing_id": "other", "sha256": "c" * 64}],
+                         [{"drawing_id": "external_test", "sha256": ""}], FileNotFoundError("manifest")):
+            mocked = {"side_effect": registry} if isinstance(registry, Exception) else {"return_value": registry}
+            with self.subTest(registry=registry), patch.object(infer, "rows", **mocked):
+                response = self.client.post("/api/upload", files={"file": ("fixture.png", self.png.read_bytes())})
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertIn("封存测试集登记", response.json()["detail"])
+                self.assertEqual(self.client.post("/api/exports").status_code, 409)
+                with self.assertRaisesRegex(ValueError, "sealed test registry is unavailable"):
+                    merge_package(package, self.root / "refused", [])
+                self.assertFalse((self.root / "refused").exists())
+        self.assertEqual(len(list((self.root / "storage" / "jobs").iterdir())), jobs)
 
     def test_merge_keeps_registered_family_in_train_and_plant_in_holdout(self):
         with patch.object(infer, "infer", side_effect=self.recognize), patch(
@@ -332,7 +392,8 @@ class WebUI(unittest.TestCase):
             "demo.webui.source_group", return_value=("synthetic-family", "holdout_internal"),
         ):
             path, _ = self.upload()
-        self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": []}).status_code, 200)
+        complete = {"revision": 0, "actions": [{"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}
+        self.assertEqual(self.client.put(path + "/review", json=complete).status_code, 200)
         package = Path(self.client.post("/api/exports").json()["path"])
         destination = self.root / "base"
         base = export_dataset(self.root / "storage", destination, list(catalog()))

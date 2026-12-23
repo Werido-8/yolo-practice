@@ -161,8 +161,22 @@ def plant_p1_source():
     return source, source_hash
 
 
+SEAL_UNAVAILABLE = "The sealed test registry is unavailable"
+
+
+def sealed_registration():
+    """Return the sealed test row, failing closed when the registry cannot prove the seal."""
+    try:
+        sealed = next((row for row in rows() if row["drawing_id"] == "external_test"), None)
+    except (OSError, KeyError, ValueError) as error:
+        raise ValueError(SEAL_UNAVAILABLE) from error
+    if sealed is None or not re.fullmatch(r"[0-9a-f]{64}", sealed.get("sha256") or ""):
+        raise ValueError(SEAL_UNAVAILABLE)
+    return sealed
+
+
 def development_source_hash(source=None, *, digest=None):
-    sealed = next((row for row in rows() if row["drawing_id"] == "external_test"), {})
+    sealed = sealed_registration()
     if source is not None and sealed.get("source"):
         path = Path(sealed["source"])
         if source.resolve() == path.resolve() or (path.is_file() and source.is_file() and source.samefile(path)):

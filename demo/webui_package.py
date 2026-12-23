@@ -14,7 +14,8 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .catalog_real import INTERNAL_VALIDATION_GROUPS
-from .dataset import MANIFEST, rows, sha256
+from . import infer
+from .dataset import sha256
 from .device_classes import TEXTBOOK_SHA256
 from .webui_review import export_dataset, read_json, review_view, write_json
 
@@ -42,9 +43,8 @@ def source_guard(drawing, sealed):
 
 
 def sealed_digest():
-    if not MANIFEST.is_file():
-        return None
-    return next((row["sha256"] for row in rows() if row["drawing_id"] == "external_test"), None)
+    """The sealed test SHA-256; raises ValueError when the registry is missing or incomplete."""
+    return infer.sealed_registration()["sha256"]
 
 
 def textbook_group(digest, page):
@@ -65,39 +65,59 @@ def textbook_group(digest, page):
     return None
 
 
-def action_counts(record, stats):
-    classes = {box["id"]: box["class"] for box in record["original_predictions"]}
-    history = []
-    for action in record["actions"]:
-        kind = action["kind"]
-        if kind == "undo":
-            classes = history.pop()
-            continue
-        history.append(classes.copy())
-        if kind not in STAT_ACTIONS:
-            continue
-        key = action["id"]
-        name = action["class"] if kind in {"change_class", "add"} else classes[key]
-        stats[name][kind] += 1
-        if kind == "delete":
-            del classes[key]
-        else:
-            classes[key] = name
+def action_counts(record, known):
+    """Count recorded actions per class; raises ValueError when the record cannot be replayed."""
+    counts = Counter()
+    try:
+        classes = {box["id"]: box["class"] for box in record["original_predictions"]}
+        history = []
+        for action in record["actions"]:
+            kind = action["kind"]
+            if kind == "undo":
+                classes = history.pop()
+                continue
+            history.append(classes.copy())
+            if kind not in STAT_ACTIONS:
+                continue
+            key = action["id"]
+            name = action["class"] if kind in {"change_class", "add"} else classes[key]
+            if name not in known:
+                raise KeyError(name)
+            counts[name, kind] += 1
+            if kind == "delete":
+                del classes[key]
+            else:
+                classes[key] = name
+    except (AttributeError, IndexError, KeyError, TypeError) as error:
+        raise ValueError(f"Malformed review record: {type(error).__name__}") from error
+    return counts
 
 
 def export_package(root, classes):
-    records = [(path.stem, read_json(path)) for path in sorted((root / "reviews").glob("*.json"))]
-    if not records:
+    saved = [(path.stem, read_json(path)) for path in sorted((root / "reviews").glob("*.json"))]
+    if not saved:
         raise ValueError("没有已保存的核对记录。")
     sealed = sealed_digest()
-    for _, record in records:
+    stats = {name: dict.fromkeys(STAT_ACTIONS, 0) for name in classes}
+    records, skipped = [], []
+    for key, record in saved:
+        try:
+            counts = action_counts(record, stats)
+        except ValueError as error:
+            # A damaged record is left out of the package and reported, never a server error.
+            skipped.append({"review": key, "reason": str(error)})
+            continue
         source = record["source"]
         source_guard({**source, "source_sha256": source["sha256"], "source": source["drawing_id"]}, sealed)
+        for (name, kind), count in counts.items():
+            stats[name][kind] += count
+        records.append((key, record))
+    if not records:
+        raise ValueError("没有可导出的核对记录，已保存的记录均无法读取。")
     exports = root / "exports"
     exports.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc)
     package = exports / f"reviews-{timestamp:%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}.zip"
-    stats = {name: dict.fromkeys(STAT_ACTIONS, 0) for name in classes}
     with TemporaryDirectory(dir=exports, ignore_cleanup_errors=True) as temp:
         directory = Path(temp) / "package"
         manifest = export_dataset(
@@ -113,21 +133,20 @@ def export_package(root, classes):
             record["weights_sha256"] = topology.get("inference", {}).get("weights_sha256")
             for action in record["actions"]:
                 action.setdefault("model", model)
-            action_counts(record, stats)
             drawing["review"] = f"reviews/{key}.json"
             drawing["review_revision"] = record["revision"]
             drawing["review_progress"] = review_view(record, topology)["progress"]
             write_json(directory / drawing["review"], record)
         manifest.update(package_version=1, exported_at=timestamp.isoformat())
         write_json(directory / "manifest.json", manifest)
-        write_json(directory / "stats.json", {"drawings": len(records), "by_class": stats})
+        write_json(directory / "stats.json", {"drawings": len(records), "by_class": stats, "skipped": skipped})
         archive = Path(temp) / "package.zip"
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zipped:
             for path in sorted(directory.rglob("*")):
                 if path.is_file():
                     zipped.write(path, path.relative_to(directory).as_posix())
         archive.replace(package)
-    return {"path": package.as_posix(), "drawings": len(records), "by_class": stats}
+    return {"path": package.as_posix(), "drawings": len(records), "by_class": stats, "skipped": skipped}
 
 
 def asset_name(name):
@@ -272,9 +291,10 @@ def merge_package(package, output, base_paths=BASE_MANIFESTS):
             view = row["source_sha256"], str(row["page"])
             digest = by_view.get(view) or (row["image_sha256"] if row["image_sha256"] in records else None)
             previous = records.get(digest)
-            if previous and "review_progress" not in previous and row["review_progress"]["remaining"]:
-                # Native labels for this page beat a partly reviewed model snapshot.
-                held.append({"drawing_id": row["drawing_id"], "base_drawing": previous["drawing_id"],
+            if row["review_progress"]["remaining"]:
+                # Only completely reviewed pages become labels; unreviewed predictions never do.
+                held.append({"drawing_id": row["drawing_id"],
+                             "base_drawing": previous["drawing_id"] if previous else None,
                              "review_revision": row["review_revision"],
                              "review_progress": row["review_progress"]})
                 continue
