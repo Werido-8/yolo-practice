@@ -27,12 +27,13 @@ function status(message, error = false) {
   $("status").dataset.error = error;
 }
 
+class UserMessage extends Error {}
+
 async function api(path, options) {
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail :
-      data.detail?.[0]?.msg || "Request failed");
+    throw new UserMessage(typeof data.detail === "string" ? data.detail : "请求失败，请检查所填内容。");
   }
   return data;
 }
@@ -42,13 +43,26 @@ function options(select, entries) {
 }
 
 function classLabel(name) {
-  const entry = state.meta.classes[name];
-  return entry ? entry.zh + " · " + entry.en.replaceAll("_", " ") : name;
+  return name.split("|").map(key => state.meta.classes[key.trim()]?.zh || "未知类别").join(" / ");
 }
+
+const resultLabels = {
+  confirmed: "已确认", changed: "已改类别", added: "已补框",
+  candidate: "候选", uncertain: "待确认", unconnected: "未连接", disconnected: "不连通",
+  top: "上侧", bottom: "下侧", left: "左侧", right: "右侧",
+  slanted: "斜线连接", ink: "图面线迹", drawout_contact: "抽出式触头",
+  pdf_vector_orthogonal: "PDF 正交矢量线", raster_orthogonal: "栅格正交线",
+  vector_slanted: "矢量斜线", ink_slanted: "栅格斜线",
+  t_junction: "丁字交点", marked_crossing: "带连接标记的交叉",
+  unmarked_crossing: "无连接标记的交叉", bend: "折点",
+  overlapping_device_classes: "不同类别的设备框重叠",
+  multiple_device_faces: "线端对应多个设备边缘",
+  multiple_lines_on_face: "同一设备边缘对应多条线",
+};
 
 function showModel() {
   const model = state.meta.models[$("model").value];
-  $("model-classes").textContent = model.classes.map(classLabel).join(" / ") || "Model files unavailable";
+  $("model-classes").textContent = model.classes.map(classLabel).join("、") || "模型文件不可用";
 }
 
 async function openJob(id) {
@@ -91,7 +105,7 @@ async function openJob(id) {
   $("json-export").href = file("topology.json");
   $("labels-export").href = file("labels.txt");
   $("dimensions").textContent = topology.source.width_px + " × " + topology.source.height_px +
-    " px · page " + topology.source.page + " / " + topology.source.page_count;
+    " 像素 · 第 " + topology.source.page + " / " + topology.source.page_count + " 页";
   $("workbench").hidden = false;
   fit();
   refresh();
@@ -99,8 +113,8 @@ async function openJob(id) {
 }
 
 function settleStatus(model) {
-  status("Analysis complete · " + state.meta.models[model].label + " · " +
-    state.meta.models[model].classes.map(classLabel).join(", "));
+  status("解析完成 · " + state.meta.models[model].label + " · " +
+    state.meta.models[model].classes.map(classLabel).join("、"));
 }
 
 function file(name) {
@@ -108,7 +122,8 @@ function file(name) {
 }
 
 async function start(path, fields) {
-  if (state.changes.length && !window.confirm("Discard unsaved review changes?")) return;
+  if (state.changes.length && !window.confirm("放弃尚未保存的核对修改？")) return;
+  status("正在提交解析任务");
   const job = await api(path, {method: "POST", body: fields});
   await openJob(job.id);
 }
@@ -116,7 +131,7 @@ async function start(path, fields) {
 function action(change) {
   state.changes.push(change);
   refresh();
-  status("Unsaved review changes");
+  status("有尚未保存的核对修改");
 }
 
 function replay() {
@@ -298,8 +313,8 @@ function referenceList(entry) {
   if (references.length === 1) return primary;
   const group = html("div", primary);
   const details = html("details");
-  details.append(html("summary", "Other catalog references"),
-    html("div", references.filter(reference => reference !== primary).join(", ")));
+  details.append(html("summary", "其他标准参考"),
+    html("div", references.filter(reference => reference !== primary).join("、")));
   group.append(details);
   return group;
 }
@@ -307,12 +322,12 @@ function referenceList(entry) {
 function renderDetails() {
   const panel = $("detail");
   if (!state.selection) {
-    panel.textContent = "Select a box, port, segment, junction or net.";
+    panel.textContent = "请选择设备框、端口、线段、交点或网络。";
     return;
   }
   const {kind, id} = state.selection;
   const item = state.indexes[kind].get(id);
-  const fields = [["ID", id]];
+  const fields = [["编号", id]];
   let controls;
   if (kind === "boxes") {
     const entry = state.meta.classes[item.class];
@@ -334,46 +349,48 @@ function renderDetails() {
         })));
       connections.push(group);
     }
-    fields.push(["Chinese", entry?.zh || "—"], ["English", item.class.replaceAll("_", " ")],
-      ["Confidence", item.confidence?.toFixed(3) ?? "Manual box"],
-      ["Standard reference", referenceList(entry)],
-      ["Position (px)", item.bbox_px.map(value => Math.round(value)).join(", ")],
-      ["Review", item.review_status || "Pending"],
-      ["Ports", linkGroup(ports.map(port => portLink(port.id)))],
-      ["Connected devices by net", linkGroup(connections)]);
+    fields.push(["中文类别", classLabel(item.class)], ["英文类别", (entry?.en || item.class).replaceAll("_", " ")],
+      ["置信度", item.confidence?.toFixed(3) ?? "手工标注"],
+      ["标准参考", referenceList(entry)],
+      ["位置（像素）", item.bbox_px.map(value => Math.round(value)).join("、")],
+      ["核对状态", resultLabels[item.review_status] || "待确认"],
+      ["端口", linkGroup(ports.map(port => portLink(port.id)))],
+      ["同网设备", linkGroup(connections)]);
     controls = html("div");
     controls.className = "actions detail-actions";
-    const confirm = html("button", "Confirm");
+    const confirm = html("button", "确认");
     confirm.onclick = () => action({kind: "confirm", id});
     const change = html("select");
-    change.setAttribute("aria-label", "Change box class");
+    change.id = "change-class";
     options(change, Object.keys(state.meta.classes).map(name => [name, classLabel(name)]));
     change.value = item.class;
     change.onchange = () => action({kind: "change_class", id, class: change.value});
-    const remove = html("button", "Delete");
+    const changeLabel = html("label", "改类别 ");
+    changeLabel.htmlFor = change.id;
+    changeLabel.append(change);
+    const remove = html("button", "删除");
     remove.onclick = () => action({kind: "delete", id});
-    controls.append(confirm, change, remove);
+    controls.append(confirm, changeLabel, remove);
   } else if (kind === "ports") {
     const line = state.indexes.lines.get(item.line_id);
     const device = state.indexes.devices.get(item.device_id);
     const basis = item.contact_evidence || (line?.method.includes("slanted") ? "slanted" : line ? "ink" : "—");
     const label = device ? item.device_id + " · " + classLabel(device.class) : item.device_id;
     const boxLink = state.indexes.boxes.has(item.device_id) && state.indexes.matchingDevices.has(item.device_id);
-    fields.push(["Device", boxLink ? link("boxes", item.device_id, label) : label],
-      ["Status", item.status], ["Connection basis", basis], ["Side", item.side],
-      ["Net", state.indexes.netByPort.has(id) ? link("nets", state.indexes.netByPort.get(id)) : "—"]);
+    fields.push(["设备", boxLink ? link("boxes", item.device_id, label) : label],
+      ["状态", resultLabels[item.status] || "未知"], ["连接依据", resultLabels[basis] || "—"],
+      ["方位", resultLabels[item.side] || "—"],
+      ["网络", state.indexes.netByPort.has(id) ? link("nets", state.indexes.netByPort.get(id)) : "—"]);
   } else if (kind === "lines") {
-    fields.push(["Source", item.method], ["Bus candidate", item.candidate_busbar ? "Yes" : "—"],
-      ["Net", link("nets", state.indexes.netByLine.get(id))]);
+    fields.push(["来源", resultLabels[item.method] || "未知"], ["候选母线", item.candidate_busbar ? "是" : "—"],
+      ["网络", link("nets", state.indexes.netByLine.get(id))]);
   } else if (kind === "junctions") {
-    const type = item.kind === "t_junction" ? "T" : item.kind.includes("cross") ? "Cross" :
-      item.kind.replaceAll("_", " ");
-    fields.push(["Type", type], ["Status", item.status === "uncertain" ? "待确认" : item.status],
-      ["Segments", linkGroup(item.line_ids.map(line => link("lines", line)))]);
+    fields.push(["类型", resultLabels[item.kind] || "未知"], ["状态", resultLabels[item.status] || "未知"],
+      ["线段", linkGroup(item.line_ids.map(line => link("lines", line)))]);
   } else {
     const bus = item.line_ids.some(line => state.indexes.lines.get(line).candidate_busbar);
-    fields.push(["Type", bus ? "Bus candidate" : "Net"], ["Segments", String(item.line_ids.length)],
-      ["Device ports", linkGroup(item.port_ids.map(portLink))]);
+    fields.push(["类型", bus ? "候选母线" : "网络"], ["线段数", String(item.line_ids.length)],
+      ["设备端口", linkGroup(item.port_ids.map(portLink))]);
   }
   const list = html("dl");
   for (const [name, value] of fields) {
@@ -391,7 +408,7 @@ function renderLists() {
   for (const box of state.boxes) {
     counts.set(box.class, (counts.get(box.class) || 0) + 1);
     if (!box.review_status && box.confidence < .5 && visible(box)) {
-      queue.push(link("boxes", box.id, "Low confidence · " + box.id + " · " + classLabel(box.class)));
+      queue.push(link("boxes", box.id, "低置信度 · " + box.id + " · " + classLabel(box.class)));
     }
   }
   for (const conflict of state.topology.conflicts) {
@@ -400,7 +417,7 @@ function renderLists() {
       .map(id => link("boxes", id));
     if (conflict.port_id) targets.push(portLink(conflict.port_id));
     if (conflict.line_id) targets.push(link("lines", conflict.line_id));
-    const row = html("div", "Conflict · " + (conflict.reason || "uncertain evidence") + " ");
+    const row = html("div", "冲突 · " + (resultLabels[conflict.reason] || "连接证据不明确") + " ");
     row.append(linkGroup(targets));
     queue.push(row);
   }
@@ -540,7 +557,7 @@ viewer.addEventListener("wheel", event => {
 }, {passive: false});
 
 function pendingStatus(code) {
-  return {pending: "Pending", added: "Box added", unresolved: "无法确认"}[code];
+  return {pending: "待确认", added: "已补框", unresolved: "无法确认"}[code];
 }
 
 function handle(fn) {
@@ -548,14 +565,15 @@ function handle(fn) {
     try {
       await fn(event);
     } catch (error) {
-      status(error.message, true);
+      if (!(error instanceof UserMessage)) console.error(error);
+      status(error instanceof UserMessage ? error.message : "操作失败，请检查连接或查看服务日志。", true);
     }
   };
 }
 
 async function exportOverlay() {
   const raster = await fetch(file("original.png"));
-  if (!raster.ok) throw new Error("Could not load the drawing image");
+  if (!raster.ok) throw new UserMessage("无法读取图纸原图。");
   const reader = new FileReader();
   const blob = await raster.blob();
   const data = await new Promise((resolve, reject) => {
@@ -588,8 +606,15 @@ $("class-dialog").onclose = () => {
 };
 $("upload").onsubmit = handle(event => {
   event.preventDefault();
-  return start("/api/upload", new FormData(event.currentTarget));
+  const form = event.currentTarget;
+  if (!form.elements.file.files.length) throw new UserMessage("请先选择图纸文件。");
+  if (!form.elements.page.validity.valid) throw new UserMessage("页码必须为大于或等于 1 的整数。");
+  if (!form.elements.dpi.validity.valid) throw new UserMessage("分辨率必须为 36 至 600 之间的整数。");
+  return start("/api/upload", new FormData(form));
 });
+$("upload").elements.file.onchange = event => {
+  $("file-name").textContent = event.target.files[0]?.name || "选择文件";
+};
 $("plant").onclick = handle(() => {
   const fields = new FormData();
   fields.set("model", $("model").value);
@@ -642,7 +667,7 @@ $("save").onclick = handle(async () => {
     state.review = saved;
     state.changes.splice(0, actions.length);
     refresh();
-    status(state.changes.length ? "Unsaved review changes" : "Review saved");
+    status(state.changes.length ? "有尚未保存的核对修改" : "核对记录已保存");
   } finally {
     state.saving = false;
     $("save").disabled = false;
@@ -658,7 +683,7 @@ handle(async () => {
   $("model").querySelector('option[value="r6"]').disabled = state.meta.models.r6.available === false;
   $("model").value = state.meta.default_model;
   const classes = Object.keys(state.meta.classes).map(name => [name, classLabel(name)]);
-  options($("class-filter"), [["", "All classes"], ...classes]);
+  options($("class-filter"), [["", "全部类别"], ...classes]);
   options($("new-class"), classes);
   showModel();
   state.pending = await api("/api/pending");

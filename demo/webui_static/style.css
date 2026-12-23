@@ -18,7 +18,10 @@ header button { color: #17323f; }
 a { color: #146759; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; }
 .toolbar label, .filters label, #class-dialog label { display: grid; gap: 3px; font-size: 12px; font-weight: 650; }
-.toolbar input[type=file] { max-width: 255px; }
+.file-picker { position: relative; max-width: 255px; cursor: pointer; }
+.file-picker input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.file-picker:focus-within #file-name { outline: 2px solid #27877f; outline-offset: 2px; }
+#file-name { border: 1px solid #afc2c7; border-radius: 5px; background: white; padding: 5px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 input[type=number] { width: 82px; }
 #model-classes { flex-basis: 100%; color: #536c76; font-size: 12px; }
 #status { margin: 12px 0; color: #355562; }

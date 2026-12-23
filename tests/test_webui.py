@@ -1,3 +1,4 @@
+import csv
 import tempfile
 import time
 import unittest
@@ -11,6 +12,30 @@ from demo import infer
 from demo.dataset import save_png
 from demo.webui import catalog, create_app
 from demo.webui_review import export_dataset, read_json, write_json
+
+
+class WebUICatalog(unittest.TestCase):
+    def test_class_names_are_class_level(self):
+        self.assertEqual({key: entry["zh"] for key, entry in catalog().items()}, {
+            "circuit_breaker": "断路器", "disconnector": "隔离开关", "transformer": "变压器",
+            "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
+            "fuse": "熔断器", "current_transformer": "电流互感器", "voltage_transformer": "电压互感器",
+            "reactor": "电抗器", "capacitor": "电容器", "motor": "电动机", "load_switch": "负荷开关",
+            "unknown": "未知类别",
+        })
+
+    def test_references_include_only_training_rows(self):
+        expected = {}
+        with Path("data/symbol_catalog.csv").open(encoding="utf-8-sig", newline="") as file:
+            for row in csv.DictReader(file):
+                if row["train"] == "yes" and row["symbol_id"]:
+                    expected.setdefault(row["class_name"], set()).add(f'{row["standard"]} {row["symbol_id"]}')
+        classes = catalog()
+        for key, entry in classes.items():
+            with self.subTest(key=key):
+                self.assertEqual(set(entry["references"]), expected.get(key, set()))
+        self.assertIn("GB/T 4728.7-2022 S00287", classes["circuit_breaker"]["references"])
+        self.assertFalse(any("S01848" in ref for ref in classes["earthing_switch"]["references"]))
 
 
 class WebUI(unittest.TestCase):
@@ -88,7 +113,8 @@ class WebUI(unittest.TestCase):
             self.assertEqual([box["id"] for box in reviewed["final_boxes"]], ["d1", "d2", "manual-b"])
             self.assertTrue(all(action["timestamp"].endswith("+00:00") for action in reviewed["actions"]))
             self.assertEqual(self.client.put(path + "/review", json=edits).status_code, 409)
-            names = list(catalog())
+            classes = catalog()
+            names = list(classes)
             expected = [
                 f"{names.index('circuit_breaker')} 0.0833333 0.1250000 0.0833333 0.1500000",
                 f"{names.index('reactor')} 0.2083333 0.1250000 0.0833333 0.1500000",
@@ -99,7 +125,10 @@ class WebUI(unittest.TestCase):
             self.assertEqual(retry_status["status"], "done")
             self.assertEqual(self.client.get(retry + "/analysis").json()["review"], reviewed)
             destination = self.root / "export"
-            manifest = export_dataset(self.root / "storage", destination, names)
+            class_names_zh = {key: entry["zh"] for key, entry in classes.items()}
+            manifest = export_dataset(self.root / "storage", destination, names, class_names_zh=class_names_zh)
+            self.assertEqual(manifest["training_names"], names)
+            self.assertEqual(manifest["training_names_zh"][names.index("disconnector")], "隔离开关")
             drawing, = manifest["drawings"]
             self.assertEqual((destination / drawing["labels"]).read_text().splitlines(), expected)
             self.assertEqual(drawing["family"], reviewed["source"]["source_group"])
@@ -111,9 +140,12 @@ class WebUI(unittest.TestCase):
         self.assertEqual((job["status"], job["model"]), ("done", "cli"))
 
     def test_failed_analysis_reports_reason(self):
-        with patch.object(infer, "infer", side_effect=ValueError("Sample decode failure")):
+        with (
+            patch.object(infer, "infer", side_effect=ValueError("Could not decode the source image")),
+            self.assertLogs("demo.webui", level="ERROR"),
+        ):
             _, job = self.upload()
-            self.assertEqual((job["status"], job["progress"]), ("failed", "Sample decode failure"))
+            self.assertEqual((job["status"], job["progress"]), ("failed", "无法读取图片，请检查文件格式或文件是否损坏。"))
 
     def test_upload_reaches_shared_image_pipeline(self):
         recognize = infer.infer
@@ -205,7 +237,7 @@ class WebUI(unittest.TestCase):
         }]), patch.object(infer, "infer") as recognize:
             response = self.client.post("/api/upload", files={"file": ("renamed.pdf", self.png.read_bytes())})
         self.assertEqual(response.status_code, 403)
-        self.assertIn("sealed", response.json()["detail"])
+        self.assertIn("封存", response.json()["detail"])
         self.assertFalse((self.root / "storage" / "jobs").exists())
         recognize.assert_not_called()
 

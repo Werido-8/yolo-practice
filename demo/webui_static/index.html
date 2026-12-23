@@ -1,95 +1,99 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Drawing review</title>
+  <title>图纸核对</title>
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/app.js"></script>
 </head>
 <body>
   <div class="notice" lang="zh">识别结果为候选，需人工核对，不可作为操作依据</div>
   <header>
-    <h1>Drawing review</h1>
-    <button id="pending-toggle" type="button">Pending review</button>
+    <h1>图纸核对</h1>
+    <button id="pending-toggle" type="button">待确认清单</button>
   </header>
   <main>
-    <form id="upload" class="toolbar">
-      <label>Drawing <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" required></label>
-      <label>PDF page <input type="number" id="page" name="page" value="1" min="1" required></label>
-      <label>DPI <input type="number" name="dpi" value="200" min="36" max="600" required></label>
-      <label>Model <select name="model" id="model"></select></label>
-      <button class="primary" id="analyze" type="submit">Analyze drawing</button>
-      <button id="plant" type="button">Open Plant P1</button>
+    <form id="upload" class="toolbar" novalidate>
+      <label class="file-picker">
+        <span>上传图纸</span>
+        <span id="file-name">选择文件</span>
+        <input type="file" name="file" aria-label="上传图纸" accept=".pdf,.png,.jpg,.jpeg" required>
+      </label>
+      <label>PDF 页码 <input type="number" id="page" name="page" value="1" min="1" required></label>
+      <label>分辨率（DPI） <input type="number" name="dpi" value="200" min="36" max="600" required></label>
+      <label>模型 <select name="model" id="model"></select></label>
+      <button class="primary" id="analyze" type="submit">开始解析</button>
+      <button id="plant" type="button">打开厂内图纸 P1</button>
       <span id="model-classes"></span>
     </form>
-    <p id="status" role="status">Choose a PDF, PNG or JPG to begin.</p>
+    <p id="status" role="status">请选择 PDF、PNG 或 JPG 格式的图纸。</p>
     <div id="workbench" hidden>
-      <section class="drawing" aria-label="Drawing viewer">
+      <section class="drawing" aria-label="图纸查看器">
         <div class="drawing-bar">
-          <div id="layers" aria-label="Overlay layers">
-            <label><input type="checkbox" value="boxes" checked> Boxes</label>
-            <label><input type="checkbox" value="segments"> Segments</label>
-            <label><input type="checkbox" value="junctions"> Junctions</label>
-            <label><input type="checkbox" value="nets" checked> Nets</label>
+          <div id="layers" aria-label="图层">
+            <label><input type="checkbox" value="boxes" checked> 设备框</label>
+            <label><input type="checkbox" value="segments"> 线段</label>
+            <label><input type="checkbox" value="junctions"> 交点</label>
+            <label><input type="checkbox" value="nets" checked> 网络</label>
           </div>
           <div class="tools">
-            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-            <button id="fit" type="button">Fit</button>
-            <button id="add" type="button" aria-pressed="false">Add box</button>
+            <button id="zoom-in" type="button" aria-label="放大">+</button>
+            <button id="zoom-out" type="button" aria-label="缩小">−</button>
+            <button id="fit" type="button">适应窗口</button>
+            <button id="add" type="button" aria-pressed="false">补框</button>
           </div>
         </div>
-        <svg id="viewer" xmlns="http://www.w3.org/2000/svg" aria-label="Drawing with interactive recognition overlays"></svg>
+        <svg id="viewer" xmlns="http://www.w3.org/2000/svg" aria-label="带识别图层的图纸"></svg>
         <div class="drawing-bar footer">
           <span id="dimensions"></span>
-          <a id="json-export" download>Topology JSON</a>
-          <button id="overlay-export" type="button">Overlay SVG</button>
-          <a id="labels-export" download>YOLO labels</a>
+          <a id="json-export" download>拓扑 JSON</a>
+          <button id="overlay-export" type="button">叠加图 SVG</button>
+          <a id="labels-export" download>YOLO 标签</a>
         </div>
       </section>
-      <aside aria-label="Review sidebar">
+      <aside aria-label="核对侧栏">
         <div class="actions">
-          <button id="undo" type="button">Undo</button>
-          <button class="primary" id="save" type="button">Save review</button>
+          <button id="undo" type="button">撤销</button>
+          <button class="primary" id="save" type="button">保存核对</button>
         </div>
         <div id="pending-open" hidden>
           <p id="pending-description"></p>
           <button id="unresolved" type="button" lang="zh">无法确认</button>
         </div>
         <section>
-          <h2>Selection</h2>
-          <div id="detail">Select a box, port, segment, junction or net.</div>
+          <h2>选中项</h2>
+          <div id="detail">请选择设备框、端口、线段、交点或网络。</div>
         </section>
         <section>
-          <h2>Devices <span id="device-total"></span></h2>
+          <h2>设备 <span id="device-total"></span></h2>
           <div class="filters">
-            <label>Class <select id="class-filter"></select></label>
-            <label>Min. confidence <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
+            <label>类别 <select id="class-filter"></select></label>
+            <label>最低置信度 <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
           </div>
           <ul id="counts" class="list"></ul>
         </section>
         <section>
-          <h2>To confirm <span id="confirm-total"></span></h2>
+          <h2>待确认 <span id="confirm-total"></span></h2>
           <ul id="queue" class="list"></ul>
         </section>
       </aside>
     </div>
   </main>
   <dialog id="pending-dialog">
-    <div class="dialog-heading"><h2>Pending review</h2><button type="button" id="pending-close">Close</button></div>
+    <div class="dialog-heading"><h2>待确认清单</h2><button type="button" id="pending-close">关闭</button></div>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Drawing</th><th>Candidate class</th><th>Description</th><th>Reason</th><th>Status</th></tr></thead>
+        <thead><tr><th>图纸</th><th>候选类别</th><th>描述</th><th>原因</th><th>状态</th></tr></thead>
         <tbody id="pending-body"></tbody>
       </table>
     </div>
   </dialog>
   <dialog id="class-dialog">
     <form method="dialog">
-      <h2>Add device box</h2>
-      <label>Symbol class <select id="new-class"></select></label>
-      <div class="actions"><button value="cancel">Cancel</button><button class="primary" value="add">Add box</button></div>
+      <h2>补画设备框</h2>
+      <label>设备类别 <select id="new-class"></select></label>
+      <div class="actions"><button value="cancel">取消</button><button class="primary" value="add">补框</button></div>
     </form>
   </dialog>
 </body>

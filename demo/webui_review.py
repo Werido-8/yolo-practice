@@ -93,7 +93,7 @@ def label_text(record, names):
     return yolo_text(boxes, source["width_px"], source["height_px"])
 
 
-def export_dataset(root, output, names):
+def export_dataset(root, output, names, *, class_names_zh=None):
     """Create an R6-shaped manifest with a consistent split for each source group."""
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
@@ -137,5 +137,7 @@ def export_dataset(root, output, names):
                 "source_groups_sha256": None, "annotations_sha256": None,
                 "holdout_freeze_sha256": None, "box_convention": "device body; external leads excluded",
                 "drawings": drawings}
+    if class_names_zh is not None:
+        manifest["training_names_zh"] = [class_names_zh[name] for name in names]
     write_json(output / "manifest.json", manifest)
     return manifest

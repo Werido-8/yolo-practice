@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import logging
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -32,6 +34,49 @@ Model = Literal["cli", "baseline", "r6"]
 DEFAULT_MODEL = "baseline"
 EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
 MAX_UPLOAD = 100 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
+CLASS_NAMES_ZH = {
+    "circuit_breaker": "断路器", "disconnector": "隔离开关", "transformer": "变压器",
+    "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
+    "fuse": "熔断器", "current_transformer": "电流互感器", "voltage_transformer": "电压互感器",
+    "reactor": "电抗器", "capacitor": "电容器", "motor": "电动机", "load_switch": "负荷开关",
+    "unknown": "未知类别",
+}
+PROGRESS_ZH = {
+    "Reading source": "正在读取图纸",
+    "Waiting for analysis": "等待解析",
+    "Detecting devices": "正在识别设备",
+    "Extracting lines and building topology": "正在提取线段并构建拓扑",
+    "Writing analysis": "正在保存解析结果",
+    "Analysis complete": "解析完成",
+}
+ERRORS_ZH = {
+    "The confirmed final test PDF is sealed": "该图纸属于封存的最终测试集，不能打开。",
+    "An image uses page 1, without a PDF clip or vector extraction": "图片只有第 1 页。",
+    "Could not decode the source image": "无法读取图片，请检查文件格式或文件是否损坏。",
+    "The local manifest has no reviewed plant P1 SHA-256": "本地清单缺少已核验的厂内 P1 图纸指纹。",
+    "The authorized plant P1 source differs from the reviewed source": "厂内 P1 图纸与本地清单记录不符。",
+    "Rendered page exceeds 45 MP. Use a region or lower DPI.": "页面超过 4500 万像素，请降低分辨率。",
+    "No reliable orthogonal stroked paths in the requested region": "没有找到可靠的正交矢量线段。",
+    "No reliable orthogonal or slanted stroked paths in the requested region": "没有找到可靠的正交或斜向矢量线段。",
+    "The device profile weights differ from the recorded SHA-256": "模型权重与配置记录不符。",
+    "The model's classes do not match the configured ID mapping": "模型类别与配置记录不符。",
+}
+
+
+def analysis_error(error):
+    message = str(error)
+    if message in ERRORS_ZH:
+        return ERRORS_ZH[message]
+    if isinstance(error, FileNotFoundError):
+        return "找不到图纸、模型权重或所需的本地配置文件。"
+    if isinstance(error, infer.pymupdf.FileDataError):
+        return "无法读取 PDF，请检查文件是否损坏。"
+    if isinstance(error, IndexError) and message.startswith("page "):
+        return "页码超出图纸范围。"
+    if message.startswith("Unexpected model classes:"):
+        return "模型的类别与所选模型配置不符。"
+    return "解析失败，请查看服务日志了解原因。"
 
 
 def csv_rows(path):
@@ -43,12 +88,13 @@ def catalog():
     entries = {}
     for row in csv_rows(Path("data/symbol_catalog.csv")):
         key = row["class_name"]
-        entry = entries.setdefault(key, {"en": key, "zh": row["name"], "references": []})
-        if row["symbol_id"]:
+        entry = entries.setdefault(key, {"en": key, "zh": CLASS_NAMES_ZH.get(key, "其他类别"),
+                                         "references": []})
+        if row["train"].strip().lower() == "yes" and row["symbol_id"]:
             reference = f'{row["standard"]} {row["symbol_id"]}'
             if reference not in entry["references"]:
                 entry["references"].append(reference)
-    entries.setdefault("unknown", {"en": "unknown", "zh": "未知", "references": []})
+    entries.setdefault("unknown", {"en": "unknown", "zh": CLASS_NAMES_ZH["unknown"], "references": []})
     return entries
 
 
@@ -117,13 +163,17 @@ def create_app(root=DATA):
     app = FastAPI(lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request, _error):
+        return JSONResponse({"detail": "请求参数无效，请检查所填内容。"}, status_code=422)
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         if request.headers.get("host", "").split(":")[0] not in {"127.0.0.1", "localhost"}:
-            return JSONResponse({"detail": "Use the local loopback URL"}, status_code=403)
+            return JSONResponse({"detail": "请通过本机地址访问。"}, status_code=403)
         origin = request.headers.get("origin")
         if origin and origin != f"{request.url.scheme}://{request.headers['host']}":
-            return JSONResponse({"detail": "Cross-origin requests are disabled"}, status_code=403)
+            return JSONResponse({"detail": "不允许跨来源请求。"}, status_code=403)
         return await call_next(request)
 
     def update(folder, **values):
@@ -133,7 +183,7 @@ def create_app(root=DATA):
 
     def run(folder, model, source, page, dpi, kind, drawing, source_info):
         try:
-            update(folder, status="running", progress="Reading source")
+            update(folder, status="running", progress=PROGRESS_ZH["Reading source"])
             output = folder / "analysis"
             args = argparse.Namespace(
                 drawing=drawing if kind == "drawing" else None, pdf=source if kind == "pdf" else None,
@@ -143,7 +193,7 @@ def create_app(root=DATA):
                 device_profile=PROFILE if model == "r6" else None,
                 slanted=model == "r6", r6_topology=model == "r6",
                 conf=0.25, page=page, dpi=dpi, clip=None, line_mode="auto", save_original=True,
-                progress=lambda stage: update(folder, progress=stage),
+                progress=lambda stage: update(folder, progress=PROGRESS_ZH.get(stage, "正在解析图纸")),
             )
             result = infer.infer(args)
             info = result["source"]
@@ -152,11 +202,12 @@ def create_app(root=DATA):
                 family, split = source_info["family"], source_info["split"]
             raster_hash = infer.sha256(output / "original.png")
             key = hashlib.sha256(f'{info["sha256"]}:{info["page"]}:{raster_hash}'.encode()).hexdigest()
-            update(folder, status="done", progress="Analysis complete", review_key=key,
+            update(folder, status="done", progress=PROGRESS_ZH["Analysis complete"], review_key=key,
                    review_source={**info, "source_group": family, "split": split,
                                   "drawing_id": drawing or info["drawing_id"]})
         except Exception as error:
-            update(folder, status="failed", progress=str(error) or type(error).__name__)
+            LOGGER.exception("Analysis failed for job %s", folder.name)
+            update(folder, status="failed", progress=analysis_error(error))
         finally:
             with lock:
                 active.discard(folder.name)
@@ -169,7 +220,7 @@ def create_app(root=DATA):
     def queue(folder, model, source=None, page=1, dpi=200, kind="image", drawing=None,
               source_info=None, pending_id=None):
         with lock:
-            update(folder, status="queued", progress="Waiting for analysis", model=model,
+            update(folder, status="queued", progress=PROGRESS_ZH["Waiting for analysis"], model=model,
                    pending_id=pending_id)
             active.add(folder.name)
             app.state.pool.submit(run, folder, model, source, page, dpi, kind, drawing, source_info)
@@ -180,10 +231,14 @@ def create_app(root=DATA):
         with lock:
             path = folder / "job.json"
             if not path.is_file():
-                raise HTTPException(404, "Analysis not found")
+                raise HTTPException(404, "找不到解析任务。")
             job = read_json(path)
             if job["status"] in {"running", "queued"} and folder.name not in active:
-                job.update(status="failed", progress="Analysis was interrupted by a server restart")
+                job.update(status="failed", progress="服务重启导致解析中断，请重新上传。")
+            # Jobs saved by an earlier version may still contain English messages.
+            progress = job["progress"]
+            if progress.isascii():
+                job["progress"] = PROGRESS_ZH.get(progress, ERRORS_ZH.get(progress, "请查看服务日志了解任务详情。"))
         if ready and job["status"] != "done":
             raise HTTPException(409, job["progress"])
         return folder, job
@@ -202,8 +257,8 @@ def create_app(root=DATA):
     @app.get("/api/catalog")
     def metadata():
         models = {
-            "baseline": {"label": "五类基线 (device_expansion)", "classes": EXPANDED_NAMES},
-            "cli": {"label": "Three-class CLI baseline", "classes": NAMES},
+            "baseline": {"label": "五类基线（device_expansion）", "classes": EXPANDED_NAMES},
+            "cli": {"label": "三类基线（命令行默认）", "classes": NAMES},
         }
         r6_classes = []
         if PROFILE.is_file():
@@ -217,18 +272,18 @@ def create_app(root=DATA):
                page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600)):
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
-            raise HTTPException(400, "Choose a PDF, PNG or JPG")
+            raise HTTPException(400, "请选择 PDF、PNG 或 JPG 文件。")
         digest = hashlib.sha256()
         total = 0
         while chunk := file.file.read(1024 * 1024):
             total += len(chunk)
             if total > MAX_UPLOAD:
-                raise HTTPException(413, "Upload exceeds 100 MiB")
+                raise HTTPException(413, "文件超过 100 MiB，无法上传。")
             digest.update(chunk)
         try:
             infer.development_source_hash(digest=digest.hexdigest())
         except ValueError as error:
-            raise HTTPException(403, str(error)) from error
+            raise HTTPException(403, analysis_error(error)) from error
         folder = allocate()
         source = folder / f"source{suffix}"
         file.file.seek(0)
@@ -252,11 +307,11 @@ def create_app(root=DATA):
     def open_pending(item_id: int, model: Model = Form(DEFAULT_MODEL)):
         item = next((item for item in pending_items() if item["id"] == item_id), None)
         if item is None:
-            raise HTTPException(404, "Pending item not found")
+            raise HTTPException(404, "找不到待确认条目。")
         try:
             source, info = pending_source(item["drawing_id"])
         except (OSError, ValueError) as error:
-            raise HTTPException(404, "Pending drawing source unavailable") from error
+            raise HTTPException(404, "无法读取待确认条目的原图。") from error
         return queue(allocate(), model, source=source, drawing=item["drawing_id"],
                      source_info=info, pending_id=item_id)
 
@@ -279,12 +334,12 @@ def create_app(root=DATA):
         with lock:
             path, record = get_review(folder, job)
             if edit.revision != record["revision"]:
-                raise HTTPException(409, "Review changed. Reopen the analysis before saving again.")
+                raise HTTPException(409, "核对记录已更新，请重新打开解析结果再保存。")
             actions = [action.model_dump(by_alias=True, exclude_none=True) for action in edit.actions]
             try:
                 updated = apply_actions(record, timestamp_actions(actions, job["pending_id"]), names)
             except (KeyError, TypeError, ValueError) as error:
-                raise HTTPException(422, f"Invalid review action ({error})") from error
+                raise HTTPException(422, "无法应用核对操作，请检查所选设备和标注框。") from error
             write_json(path, updated)
         return updated
 
@@ -295,7 +350,7 @@ def create_app(root=DATA):
             with lock:
                 path, record = get_review(folder, job)
                 if not path.exists():
-                    raise HTTPException(409, "Save the review before exporting labels")
+                    raise HTTPException(409, "请先保存核对记录，再导出标签。")
             return PlainTextResponse(label_text(record, names), headers={
                 "Content-Disposition": 'attachment; filename="labels.txt"',
             })
@@ -311,7 +366,9 @@ def main():
     export.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "export":
-        manifest = export_dataset(DATA, args.output, list(catalog()))
+        classes = catalog()
+        manifest = export_dataset(DATA, args.output, list(classes),
+                                  class_names_zh={key: entry["zh"] for key, entry in classes.items()})
         print(f"Exported {len(manifest['drawings'])} reviewed images to {args.output}")
     else:
         import uvicorn
