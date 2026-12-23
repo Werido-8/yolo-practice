@@ -175,16 +175,41 @@ def sealed_registration():
     return sealed
 
 
+SEALED_SPLIT = "sealed"
+SEALED_MESSAGE = "The confirmed final test PDF is sealed"
+PENDING_SEAL_MESSAGE = "This drawing is sealed pending role confirmation"
+
+
+def sealed_registrations():
+    """The confirmed final test plus drawings sealed until the user confirms their validation or test role."""
+    primary = sealed_registration()
+    try:
+        pending = [row for row in rows() if row.get("split") == SEALED_SPLIT]
+    except (OSError, KeyError, ValueError) as error:
+        raise ValueError(SEAL_UNAVAILABLE) from error
+    if any(not re.fullmatch(r"[0-9a-f]{64}", row.get("sha256") or "") for row in pending):
+        raise ValueError(SEAL_UNAVAILABLE)
+    return [primary, *pending]
+
+
+def sealed_refusal(row):
+    return SEALED_MESSAGE if row["drawing_id"] == "external_test" else PENDING_SEAL_MESSAGE
+
+
 def development_source_hash(source=None, *, digest=None):
-    sealed = sealed_registration()
-    if source is not None and sealed.get("source"):
-        path = Path(sealed["source"])
-        if source.resolve() == path.resolve() or (path.is_file() and source.is_file() and source.samefile(path)):
-            raise ValueError("The confirmed final test PDF is sealed")
+    registrations = sealed_registrations()
+    if source is not None:
+        for row in registrations:
+            if not row.get("source"):
+                continue
+            path = Path(row["source"])
+            if source.resolve() == path.resolve() or (path.is_file() and source.is_file() and source.samefile(path)):
+                raise ValueError(sealed_refusal(row))
     if digest is None:
         digest = sha256(source)
-    if digest == sealed.get("sha256"):
-        raise ValueError("The confirmed final test PDF is sealed")
+    for row in registrations:
+        if digest == row["sha256"]:
+            raise ValueError(sealed_refusal(row))
     return digest
 
 

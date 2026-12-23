@@ -559,6 +559,35 @@ class WebUI(unittest.TestCase):
         self.assertFalse((self.root / "storage" / "jobs").exists())
         recognize.assert_not_called()
 
+    def test_drawings_sealed_pending_role_are_refused_before_job_creation(self):
+        digest = infer.sha256(self.png)
+        registry = [{"drawing_id": "external_test", "sha256": "a" * 64, "source": ""},
+                    {"drawing_id": "sealed_fixture", "split": "sealed", "sha256": digest, "source": ""}]
+        with patch.object(infer, "rows", return_value=registry), patch.object(infer, "infer") as recognize:
+            response = self.client.post("/api/upload", files={"file": ("renamed.png", self.png.read_bytes())})
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("等待用户确认", response.json()["detail"])
+        self.assertFalse((self.root / "storage" / "jobs").exists())
+        recognize.assert_not_called()
+        broken = [registry[0], {"drawing_id": "sealed_fixture", "split": "sealed", "sha256": "", "source": ""}]
+        with patch.object(infer, "rows", return_value=broken):
+            response = self.client.post("/api/upload", files={"file": ("fixture.png", self.png.read_bytes())})
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("封存测试集登记", response.json()["detail"])
+
+    def test_merge_refuses_drawings_sealed_pending_role(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            path, _ = self.upload()
+        self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": [
+            {"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}).status_code, 200)
+        package = Path(self.client.post("/api/exports").json()["path"])
+        digest = infer.sha256(self.png)
+        with patch("demo.webui_package.pending_sealed_digests", return_value=frozenset({digest})):
+            with self.assertRaisesRegex(ValueError, "sealed pending role confirmation"):
+                merge_package(package, self.root / "pending-sealed", [])
+            self.assertFalse((self.root / "pending-sealed").exists())
+            self.assertEqual(self.client.post("/api/exports").status_code, 409)
+
     def test_pending_listing_and_unresolved_review(self):
         item = {"id": 1, "drawing_id": "pending", "candidate_class": "reactor",
                 "element": "Fixture", "reason": "Uncertain"}

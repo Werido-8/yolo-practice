@@ -29,10 +29,12 @@ STAT_ACTIONS = ("confirm", "change_class", "delete", "add")
 HOLDOUT_PAGE_RULE = "registered_holdout_page"
 
 
-def source_guard(drawing, sealed):
+def source_guard(drawing, sealed, pending=()):
     source_digest = drawing["source_sha256"]
     if not re.fullmatch(r"[0-9a-f]{64}", source_digest):
         raise ValueError("Invalid source SHA-256")
+    if source_digest in pending:
+        raise ValueError(infer.PENDING_SEAL_MESSAGE)
     plant = drawing.get("dataset_role") == "development_plant_p1"
     if plant and (source_digest != sealed or str(drawing["page"]) != "1"):
         raise ValueError("Invalid registered plant development page")
@@ -45,6 +47,11 @@ def source_guard(drawing, sealed):
 def sealed_digest():
     """The sealed test SHA-256; raises ValueError when the registry is missing or incomplete."""
     return infer.sealed_registration()["sha256"]
+
+
+def pending_sealed_digests():
+    """Drawings sealed until the user confirms their role; refused like the final test."""
+    return frozenset(row["sha256"] for row in infer.sealed_registrations()[1:])
 
 
 def textbook_group(digest, page):
@@ -98,6 +105,7 @@ def export_package(root, classes):
     if not saved:
         raise ValueError("没有已保存的核对记录。")
     sealed = sealed_digest()
+    pending = pending_sealed_digests()
     stats = {name: dict.fromkeys(STAT_ACTIONS, 0) for name in classes}
     records, skipped = [], []
     for key, record in saved:
@@ -108,7 +116,7 @@ def export_package(root, classes):
             skipped.append({"review": key, "reason": str(error)})
             continue
         source = record["source"]
-        source_guard({**source, "source_sha256": source["sha256"], "source": source["drawing_id"]}, sealed)
+        source_guard({**source, "source_sha256": source["sha256"], "source": source["drawing_id"]}, sealed, pending)
         for (name, kind), count in counts.items():
             stats[name][kind] += count
         records.append((key, record))
@@ -174,12 +182,12 @@ def label_rows(data, source_names, dest_names):
     return "".join(lines), dict(counts)
 
 
-def base_registry(manifests, sealed):
+def base_registry(manifests, sealed, pending=()):
     groups, views = {}, {}
     for manifest in manifests:
         for drawing in manifest["drawings"]:
             family, split = drawing["family"], drawing["split"]
-            if split not in {"train", "holdout_internal"} or source_guard(drawing, sealed) and split == "train":
+            if split not in {"train", "holdout_internal"} or source_guard(drawing, sealed, pending) and split == "train":
                 raise ValueError("Invalid base split")
             view = drawing["source_sha256"], str(drawing["page"])
             if drawing.get("split_rule") == HOLDOUT_PAGE_RULE:
@@ -198,7 +206,8 @@ def merge_package(package, output, base_paths=BASE_MANIFESTS):
         raise FileExistsError(output)
     bases = [(path, read_json(path)) for path in base_paths]
     sealed = sealed_digest()
-    groups, views = base_registry([manifest for _, manifest in bases], sealed)
+    pending = pending_sealed_digests()
+    groups, views = base_registry([manifest for _, manifest in bases], sealed, pending)
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(package) as zipped, TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as temp:
         if len(set(zipped.namelist())) != len(zipped.namelist()):
@@ -221,6 +230,8 @@ def merge_package(package, output, base_paths=BASE_MANIFESTS):
             image_digest = row["image_sha256"]
             if image_digest == sealed:
                 raise ValueError("The confirmed final test PDF is sealed")
+            if image_digest in pending:
+                raise ValueError(infer.PENDING_SEAL_MESSAGE)
             existing = records.get(image_digest)
             if existing and (existing["family"], existing["split"]) != (row["family"], row["split"]):
                 raise ValueError("Identical image assigned to conflicting source groups")
@@ -257,7 +268,7 @@ def merge_package(package, output, base_paths=BASE_MANIFESTS):
 
         planned = []
         for row in review["drawings"]:
-            plant = source_guard(row, sealed)
+            plant = source_guard(row, sealed, pending)
             view = row["source_sha256"], str(row["page"])
             textbook = textbook_group(*view)
             registered_family, registered_split = textbook or (row["family"], row["split"])

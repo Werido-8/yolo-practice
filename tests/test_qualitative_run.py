@@ -124,6 +124,21 @@ class QualitativeRunTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "final test PDF is sealed"):
                     development_source_hash(target)
 
+    def test_development_rejects_drawings_sealed_pending_role(self):
+        sealed = self.source.with_name("sealed.png")
+        sealed.write_bytes(b"synthetic sealed drawing bytes")
+        other = self.source.with_name("copy.png")
+        other.write_bytes(sealed.read_bytes())
+        with dataset.MANIFEST.open("a", newline="", encoding="utf-8") as file:
+            csv.DictWriter(file, fieldnames=["drawing_id", "split", "page", "source", "sha256"]).writerow(
+                dict(drawing_id="sealed_fixture", split="sealed", page="", source=str(sealed),
+                     sha256=dataset.sha256(sealed)))
+        with patch("demo.infer.sha256", side_effect=AssertionError("must not read sealed file")):
+            with self.assertRaisesRegex(ValueError, "sealed pending role confirmation"):
+                development_source_hash(sealed)
+        with self.assertRaisesRegex(ValueError, "sealed pending role confirmation"):
+            development_source_hash(other)
+
     def test_vector_only_slanted_inference_records_method(self):
         from demo.infer import infer
 
