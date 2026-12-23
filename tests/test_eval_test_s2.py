@@ -38,6 +38,15 @@ class TestS2ConversionTest(unittest.TestCase):
         self.assertIn((SA, 300, 100, 320, 150), out)
         self.assertEqual(log, Counter(c2_arrester_merged_with_earth=1, c2_arrester_without_earth=1))
 
+    def test_instance_rows_may_use_short_size_columns(self):
+        image = np.full((100, 100, 3), 255, np.uint8)
+        instances = [{"image": "page.png", "visual_id": "0", "cx": "0.5", "cy": "0.5", "w": "0.4", "h": "0.6",
+                      "alt_core_cx": "0.5", "alt_core_cy": "0.5", "alt_core_w": "0.2", "alt_core_h": "0.2"}]
+        log = Counter()
+        _, converted, _ = references(image, "0 0.5 0.5 0.4 0.6\n", instances, visual_names(MAPPING), log)
+        self.assertEqual(converted[0], (CB, 40, 40, 60, 60))
+        self.assertEqual(log["c1_breaker_replaced_by_core"], 1)
+
     def test_breaker_group_is_replaced_by_its_core_box(self):
         image = np.full((100, 100, 3), 255, np.uint8)
         labels = "0 0.5 0.5 0.4 0.6\n8 0.2 0.2 0.1 0.2\n"

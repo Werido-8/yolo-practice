@@ -76,13 +76,18 @@ def core_box(row, width, height):
     return None
 
 
+def size_keys(row):
+    """Instance box columns: the thermal pack uses width/height, Test-S2 uses w/h (header read after attempt 1)."""
+    return ("cx", "cy", "width", "height") if "width" in row else ("cx", "cy", "w", "h")
+
+
 def convert_breakers(answers, instances, breaker_visual_id, width, height, log):
     """C1. answers: [(visual_id, (cx, cy, w, h), pixel box)]."""
     out = []
     for visual, normalized, box in answers:
         if visual == breaker_visual_id:
             match = [row for row in instances if int(row["visual_id"]) == visual and all(
-                abs(float(row[k]) - v) <= 1e-4 for k, v in zip(("cx", "cy", "width", "height"), normalized))]
+                abs(float(row[k]) - v) <= 1e-4 for k, v in zip(size_keys(row), normalized))]
             core = core_box(match[0], width, height) if len(match) == 1 else None
             if len(match) != 1:
                 log["c1_breaker_without_unique_instance_row"] += 1
