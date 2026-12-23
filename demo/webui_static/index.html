@@ -4,101 +4,206 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>图纸核对</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/app.js"></script>
 </head>
 <body>
   <div class="notice" lang="zh">识别结果为候选，需人工核对，不可作为操作依据</div>
-  <header>
-    <h1>图纸核对</h1>
-    <button id="pending-toggle" type="button">待确认清单</button>
-  </header>
-  <main>
-    <form id="upload" class="toolbar" novalidate>
+
+  <header class="masthead">
+    <div class="title-block">
+      <h1>图纸核对</h1>
+      <p id="drawing-title">尚未打开图纸</p>
+    </div>
+    <form id="upload" class="intake" novalidate>
       <label class="file-picker">
-        <span>上传图纸</span>
-        <span id="file-name">选择文件</span>
+        <span class="field-name">图纸文件</span>
+        <span id="file-name" class="file-name">选择 PDF、PNG 或 JPG</span>
         <input type="file" name="file" aria-label="上传图纸" accept=".pdf,.png,.jpg,.jpeg" required>
       </label>
-      <label>PDF 页码 <input type="number" id="page" name="page" value="1" min="1" required></label>
-      <label>分辨率（DPI） <input type="number" name="dpi" value="200" min="36" max="600" required></label>
-      <label>模型 <select name="model" id="model"></select></label>
+      <label class="field narrow"><span class="field-name">页码</span>
+        <input type="number" id="page" name="page" value="1" min="1" required></label>
+      <label class="field narrow"><span class="field-name">分辨率 DPI</span>
+        <input type="number" name="dpi" value="200" min="36" max="600" required></label>
+      <label class="field"><span class="field-name">模型</span>
+        <select name="model" id="model"></select></label>
       <button class="primary" id="analyze" type="submit">开始解析</button>
-      <button id="plant" type="button">打开厂内图纸 P1</button>
-      <span id="model-classes"></span>
+      <button id="plant" type="button" class="quiet">打开厂内图纸 P1</button>
     </form>
-    <p id="status" role="status">请选择 PDF、PNG 或 JPG 格式的图纸。</p>
-    <div id="workbench" hidden>
-      <section class="drawing" aria-label="图纸查看器">
-        <div class="drawing-bar">
-          <div id="layers" aria-label="图层">
-            <label><input type="checkbox" value="boxes" checked> 设备框</label>
-            <label><input type="checkbox" value="segments"> 线段</label>
-            <label><input type="checkbox" value="junctions"> 交点</label>
-            <label><input type="checkbox" value="nets" checked> 网络</label>
-          </div>
-          <div class="tools">
-            <button id="zoom-in" type="button" aria-label="放大">+</button>
-            <button id="zoom-out" type="button" aria-label="缩小">−</button>
-            <button id="fit" type="button">适应窗口</button>
-            <button id="add" type="button" aria-pressed="false">补框</button>
-          </div>
+    <nav class="global-actions" aria-label="全局操作">
+      <button id="pending-toggle" type="button" class="quiet">待确认清单</button>
+      <button id="learning-toggle" type="button" class="quiet">学习记录</button>
+      <button id="export-package" type="button">导出核对包</button>
+    </nav>
+  </header>
+
+  <section class="progress-strip" aria-label="核对进度">
+    <div class="progress-figures">
+      <span class="progress-label">本图核对进度</span>
+      <strong id="progress-reviewed" class="num">0</strong><span class="num of">/ <span id="progress-total">0</span></span>
+      <span class="progress-remaining">剩余 <span id="progress-remaining" class="num">0</span> 个</span>
+    </div>
+    <div class="progress-track" role="progressbar" aria-label="已核对比例" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+      <div class="progress-saved" id="progress-saved"></div>
+      <div class="progress-local" id="progress-local"></div>
+    </div>
+    <div class="save-state" id="save-state" data-state="idle">未打开图纸</div>
+    <div class="save-actions">
+      <button id="undo" type="button" disabled title="Ctrl+Z">撤销</button>
+      <button class="primary" id="save" type="button" disabled title="Ctrl+S">保存核对</button>
+    </div>
+  </section>
+
+  <div id="message" class="message" role="status" aria-live="polite" hidden>
+    <div class="message-body">
+      <strong id="message-title"></strong>
+      <span id="message-text"></span>
+      <code id="message-path" hidden></code>
+    </div>
+    <div class="message-actions">
+      <button id="message-copy" type="button" class="quiet" hidden>复制路径</button>
+      <button id="message-close" type="button" class="quiet" aria-label="关闭提示">关闭</button>
+    </div>
+  </div>
+
+  <main class="workbench">
+    <section class="drawing" aria-label="图纸查看器">
+      <div class="drawing-tools">
+        <div class="tool-group" role="group" aria-label="视图">
+          <button id="zoom-in" type="button" aria-label="放大" title="放大">+</button>
+          <button id="zoom-out" type="button" aria-label="缩小" title="缩小">−</button>
+          <button id="fit" type="button" title="适应窗口（F）">适应窗口</button>
         </div>
+        <div class="tool-group" role="group" aria-label="标注">
+          <button id="add" type="button" aria-pressed="false" title="补框（B）">补框 <kbd>B</kbd></button>
+        </div>
+        <div id="layers" class="tool-group layers" aria-label="图层">
+          <label><input type="checkbox" value="boxes" checked> 设备框</label>
+          <label><input type="checkbox" value="codes" checked> 类别代号</label>
+          <label><input type="checkbox" value="segments"> 线段</label>
+          <label><input type="checkbox" value="junctions"> 交点</label>
+          <label><input type="checkbox" value="nets"> 网络</label>
+        </div>
+        <label class="threshold-filter">显示置信度 ≥
+          <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
+      </div>
+
+      <div class="stage" id="stage" data-state="empty">
         <svg id="viewer" xmlns="http://www.w3.org/2000/svg" aria-label="带识别图层的图纸"></svg>
-        <div class="drawing-bar footer">
-          <span id="dimensions"></span>
+        <div class="stage-card" id="stage-empty">
+          <h2>打开一张图纸开始核对</h2>
+          <ol class="steps">
+            <li>在上方选择图纸文件，PDF 需填写页码</li>
+            <li>选择模型后点击“开始解析”</li>
+            <li>按右侧待确认队列逐项核对，完成后保存</li>
+          </ol>
+          <p class="stage-hint">也可以打开厂内图纸 P1，或从“待确认清单”中打开一条记录。</p>
+        </div>
+        <div class="stage-card" id="stage-loading" hidden>
+          <div class="scan" aria-hidden="true"></div>
+          <h2 id="loading-title">正在解析图纸</h2>
+          <p id="loading-text">等待解析</p>
+        </div>
+        <div class="stage-card failed" id="stage-failed" hidden>
+          <h2>解析失败</h2>
+          <p id="failed-text"></p>
+          <p class="stage-hint">请检查文件、页码和分辨率后重新提交。</p>
+        </div>
+        <div class="add-hint" id="add-hint" hidden>在图上拖出设备框，Esc 取消</div>
+      </div>
+
+      <div class="drawing-footer">
+        <span id="dimensions" class="num"></span>
+        <span class="downloads needs-drawing">
           <a id="json-export" download>拓扑 JSON</a>
-          <button id="overlay-export" type="button">叠加图 SVG</button>
+          <button id="overlay-export" type="button" class="link">叠加图 SVG</button>
           <a id="labels-export" download>核对后 YOLO 标签</a>
           <a id="label-classes-export" download>标签类别表</a>
-        </div>
-      </section>
-      <aside aria-label="核对侧栏">
-        <div class="actions">
-          <button id="undo" type="button">撤销</button>
-          <button class="primary" id="save" type="button">保存核对</button>
-        </div>
-        <div id="pending-open" hidden>
-          <p id="pending-description"></p>
-          <button id="unresolved" type="button" lang="zh">无法确认</button>
-        </div>
-        <section>
-          <h2>模型识别统计 <span id="prediction-total"></span></h2>
-          <ul id="prediction-counts" class="list"></ul>
-        </section>
-        <section>
-          <h2>选中项</h2>
-          <div id="detail">请选择设备框、端口、线段、交点或网络。</div>
-        </section>
-        <section>
-          <h2>核对设备 <span id="device-total"></span></h2>
-          <div class="filters">
-            <label>核对类别 <select id="class-filter"></select></label>
-            <label>最低置信度 <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
+        </span>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="核对侧栏">
+      <section class="pane selected-pane" aria-labelledby="selected-heading">
+        <div class="pane-head">
+          <h2 id="selected-heading">选中项 <span id="queue-position" class="pane-meta num"></span></h2>
+          <div class="stepper">
+            <button id="prev" type="button" title="上一项（↑ 或 ←）" aria-label="上一项">上一项</button>
+            <button id="next" type="button" title="下一项（↓ 或 →）" aria-label="下一项">下一项</button>
           </div>
-          <details><summary>核对类别统计</summary><ul id="counts" class="list"></ul></details>
-        </section>
-        <section>
-          <h2>待确认 <span id="confirm-total"></span></h2>
-          <ul id="queue" class="list"></ul>
-        </section>
-      </aside>
-    </div>
+        </div>
+        <div id="pending-open" class="pending-note" hidden>
+          <p id="pending-description"></p>
+          <button id="unresolved" type="button" lang="zh">标记为无法确认</button>
+        </div>
+        <div id="detail" class="detail"><p class="placeholder">在图上或队列中选择一个设备框。</p></div>
+      </section>
+
+      <section class="pane stats-pane" aria-labelledby="stats-heading">
+        <div class="pane-head">
+          <h2 id="stats-heading">本图统计</h2>
+          <span class="pane-meta">模型识别 <span id="prediction-total" class="num">0</span>，核对后 <span id="device-total" class="num">0</span></span>
+        </div>
+        <p class="placeholder when-empty">打开图纸后，这里列出各类别的颜色、代号和数量。</p>
+        <table class="legend needs-drawing" aria-describedby="legend-note">
+          <thead><tr><th scope="col">类别</th><th scope="col" class="n">模型</th><th scope="col" class="n">核对后</th><th scope="col" class="n">待核</th></tr></thead>
+          <tbody id="legend-body"></tbody>
+        </table>
+        <p class="legend-note needs-drawing" id="legend-note">点击类别只显示该类。浅底待核对，空心已核对，虚线为暂缓类别或无法确认。</p>
+        <form id="batch" class="batch needs-drawing" novalidate>
+          <span class="batch-title">批量确认</span>
+          <select id="batch-class" aria-label="批量确认的类别"></select>
+          <label class="batch-threshold">≥ <input type="number" id="batch-threshold" value="0.90" min="0" max="1" step=".05" aria-label="最低置信度"></label>
+          <button id="batch-confirm" type="submit" class="primary" disabled>确认</button>
+        </form>
+      </section>
+
+      <section class="pane queue-pane" aria-labelledby="queue-heading">
+        <div class="pane-head">
+          <h2 id="queue-heading">待确认队列</h2>
+          <span class="pane-meta"><span id="queue-total" class="num">0</span> 项，按优先级排序</span>
+        </div>
+        <ol id="queue" class="queue needs-drawing"></ol>
+        <p class="queue-empty" id="queue-empty" hidden>本图没有待确认的设备框。</p>
+        <p class="queue-empty when-empty">打开图纸后，需要人工核对的设备框按优先级排在这里。</p>
+        <details class="shortcuts">
+          <summary>快捷键</summary>
+          <dl>
+            <dt><kbd>Y</kbd></dt><dd>确认选中框</dd>
+            <dt><kbd>D</kbd></dt><dd>删除选中框</dd>
+            <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>改为对应类别（见统计表左侧编号）</dd>
+            <dt><kbd>B</kbd></dt><dd>补框</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>撤销</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>保存核对</dd>
+            <dt><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>在队列中移动</dd>
+            <dt><kbd>F</kbd></dt><dd>适应窗口</dd>
+          </dl>
+        </details>
+      </section>
+    </aside>
   </main>
-  <dialog id="pending-dialog">
-    <div class="dialog-heading"><h2>待确认清单</h2><button type="button" id="pending-close">关闭</button></div>
+
+  <dialog id="pending-dialog" class="sheet">
+    <div class="dialog-heading"><h2>待确认清单</h2><button type="button" id="pending-close" class="quiet">关闭</button></div>
     <div class="table-scroll">
-      <table>
+      <table class="data">
         <thead><tr><th>图纸</th><th>候选类别</th><th>描述</th><th>原因</th><th>状态</th></tr></thead>
         <tbody id="pending-body"></tbody>
       </table>
     </div>
   </dialog>
-  <dialog id="class-dialog">
+
+  <dialog id="learning-dialog" class="sheet wide">
+    <div class="dialog-heading"><h2>学习记录</h2><button type="button" id="learning-close" class="quiet">关闭</button></div>
+    <div id="learning-body" class="learning"><p class="placeholder">正在读取训练记录</p></div>
+  </dialog>
+
+  <dialog id="class-dialog" class="sheet">
     <form method="dialog">
       <h2>补画设备框</h2>
-      <label>设备类别 <select id="new-class"></select></label>
-      <div class="actions"><button value="cancel">取消</button><button class="primary" value="add">补框</button></div>
+      <label class="field"><span class="field-name">设备类别（可按 1–9 选择）</span><select id="new-class"></select></label>
+      <div class="dialog-actions"><button value="cancel" class="quiet">取消</button><button class="primary" value="add">补框</button></div>
     </form>
   </dialog>
 </body>
