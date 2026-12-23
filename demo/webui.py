@@ -31,8 +31,9 @@ from .webui_review import (
 DATA = Path("webui_data")
 R6 = Path("data/original_labels/r6")
 PROFILE = Path("runs/core_classes_r6/device_profile.json")
+R7_PROFILE = Path("runs/core_classes_r7/device_profile.json")
 STATIC = Path(__file__).with_name("webui_static")
-Model = Literal["cli", "baseline", "r6"]
+Model = Literal["cli", "baseline", "r6", "r7"]
 DEFAULT_MODEL = "r6"
 FALLBACK_MODEL = "baseline"
 EXPANDED_WEIGHTS = Path("runs/device_expansion/weights/best.pt")
@@ -44,11 +45,25 @@ LOGGER = logging.getLogger(__name__)
 def default_model():
     """R6 is the page default; without its local profile the five-class baseline is used."""
     return DEFAULT_MODEL if PROFILE.is_file() else FALLBACK_MODEL
+
+
+def profiles():
+    """Device profiles of the profile-based models; R7 is opt-in until its evaluation decides otherwise."""
+    return {"r6": PROFILE, "r7": R7_PROFILE}
+
+
+def chosen_model(model):
+    model = model or default_model()
+    if model in profiles() and not profiles()[model].is_file():
+        raise HTTPException(409, "所选模型在本机不可用。")
+    return model
 CLASS_NAMES_ZH = {
     "circuit_breaker": "断路器", "disconnector": "隔离开关", "transformer": "变压器",
     "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
     "fuse": "熔断器", "current_transformer": "电流互感器", "voltage_transformer": "电压互感器",
     "reactor": "电抗器", "capacitor": "电容器", "motor": "电动机", "load_switch": "负荷开关",
+    "earth": "接地符号", "resistor": "电阻器", "contactor": "接触器",
+    "cable_termination": "电缆终端头", "outgoing_feeder_end": "出线端",
     "unknown": "无法确认",
 }
 PROGRESS_ZH = {
@@ -62,6 +77,9 @@ PROGRESS_ZH = {
 ERRORS_ZH = {
     "The confirmed final test PDF is sealed": "该图纸属于封存的最终测试集，不能打开。",
     "This drawing is sealed pending role confirmation": "该图纸已封存，等待用户确认验证或测试用途，不能打开。",
+    infer.SEALED_ROLE_MESSAGES["external_val"]: "该图纸已封存为外部验证集（external_val），不能打开。",
+    infer.SEALED_ROLE_MESSAGES["test_b"]: "该图纸已封存为 Test-B 测试集，不能打开。",
+    infer.SEALED_ROLE_MESSAGES["test_s2"]: "该图纸已封存为 Test-S2 合成压力测试集，不能打开。",
     infer.SEAL_UNAVAILABLE: "本地清单缺少封存测试集登记，无法排除封存图纸，已拒绝。",
     "An image uses page 1, without a PDF clip or vector extraction": "图片只有第 1 页。",
     "Could not decode the source image": "无法读取图片，请检查文件格式或文件是否损坏。",
@@ -229,8 +247,8 @@ def create_app(root=DATA):
                 final=False, output=output,
                 weights=EXPANDED_WEIGHTS if model == "baseline" else infer.DEFAULT_WEIGHTS,
                 expected_class_names=BASELINE_CLASSES.get(model),
-                device_profile=PROFILE if model == "r6" else None,
-                slanted=model == "r6", r6_topology=model == "r6",
+                device_profile=profiles().get(model),
+                slanted=model in profiles(), r6_topology=model in profiles(),
                 conf=0.25, page=page, dpi=dpi, clip=None, line_mode="auto", save_original=True,
                 progress=lambda stage: update(folder, progress=PROGRESS_ZH.get(stage, "正在解析图纸")),
             )
@@ -301,20 +319,25 @@ def create_app(root=DATA):
 
     @app.get("/api/catalog")
     def metadata():
-        r6_classes = []
-        if PROFILE.is_file():
-            profile = read_json(PROFILE)
-            r6_classes, _ = infer.profile_detection(PROFILE, profile["classes"])
+        profiled = {}
+        for key, path in profiles().items():
+            found = []
+            if path.is_file():
+                found, _ = infer.profile_detection(path, read_json(path)["classes"])
+            profiled[key] = {"label": f"{key.upper()} · 实验", "classes": found, "available": path.is_file()}
         models = {
-            "r6": {"label": "R6 · 实验", "classes": r6_classes, "available": PROFILE.is_file()},
+            "r6": profiled["r6"],
             "baseline": {"label": "五类基线（device_expansion）", "classes": BASELINE_CLASSES["baseline"]},
             "cli": {"label": "三类基线（命令行默认）", "classes": BASELINE_CLASSES["cli"]},
         }
+        if profiled["r7"]["available"]:
+            models = {"r6": profiled["r6"], "r7": profiled["r7"], **{k: v for k, v in models.items() if k != "r6"}}
         return {"classes": classes, "models": models, "default_model": default_model()}
 
     @app.post("/api/upload", status_code=202)
     def upload(file: UploadFile = File(), model: Model | None = Form(None),
                page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600)):
+        model = chosen_model(model)
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
             raise HTTPException(400, "请选择 PDF、PNG 或 JPG 文件。")
@@ -334,11 +357,11 @@ def create_app(root=DATA):
         file.file.seek(0)
         with source.open("wb") as target:
             shutil.copyfileobj(file.file, target)
-        return queue(folder, model or default_model(), source, page, dpi, "pdf" if suffix == ".pdf" else "image")
+        return queue(folder, model, source, page, dpi, "pdf" if suffix == ".pdf" else "image")
 
     @app.post("/api/plant-p1", status_code=202)
     def plant(model: Model | None = Form(None), dpi: int = Form(200, ge=36, le=600)):
-        return queue(allocate(), model or default_model(), dpi=dpi, kind="plant")
+        return queue(allocate(), chosen_model(model), dpi=dpi, kind="plant")
 
     @app.get("/api/pending")
     def pending():
@@ -357,7 +380,7 @@ def create_app(root=DATA):
             source, info = pending_source(item["drawing_id"])
         except (OSError, ValueError) as error:
             raise HTTPException(404, "无法读取待确认条目的原图。") from error
-        return queue(allocate(), model or default_model(), source=source, drawing=item["drawing_id"],
+        return queue(allocate(), chosen_model(model), source=source, drawing=item["drawing_id"],
                      source_info=info, pending_id=item_id)
 
     @app.get("/api/jobs/{job_id}")

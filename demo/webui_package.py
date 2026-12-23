@@ -34,7 +34,7 @@ def source_guard(drawing, sealed, pending=()):
     if not re.fullmatch(r"[0-9a-f]{64}", source_digest):
         raise ValueError("Invalid source SHA-256")
     if source_digest in pending:
-        raise ValueError(infer.PENDING_SEAL_MESSAGE)
+        raise ValueError(pending_refusal(pending, source_digest))
     plant = drawing.get("dataset_role") == "development_plant_p1"
     if plant and (source_digest != sealed or str(drawing["page"]) != "1"):
         raise ValueError("Invalid registered plant development page")
@@ -50,8 +50,12 @@ def sealed_digest():
 
 
 def pending_sealed_digests():
-    """Drawings sealed until the user confirms their role; refused like the final test."""
-    return frozenset(row["sha256"] for row in infer.sealed_registrations()[1:])
+    """Sealed drawings other than the final test, mapped to the refusal naming their sealed role."""
+    return {row["sha256"]: infer.sealed_refusal(row) for row in infer.sealed_registrations()[1:]}
+
+
+def pending_refusal(pending, digest):
+    return pending.get(digest, infer.PENDING_SEAL_MESSAGE) if isinstance(pending, dict) else infer.PENDING_SEAL_MESSAGE
 
 
 def textbook_group(digest, page):
@@ -231,7 +235,7 @@ def merge_package(package, output, base_paths=BASE_MANIFESTS):
             if image_digest == sealed:
                 raise ValueError("The confirmed final test PDF is sealed")
             if image_digest in pending:
-                raise ValueError(infer.PENDING_SEAL_MESSAGE)
+                raise ValueError(pending_refusal(pending, image_digest))
             existing = records.get(image_digest)
             if existing and (existing["family"], existing["split"]) != (row["family"], row["split"]):
                 raise ValueError("Identical image assigned to conflicting source groups")

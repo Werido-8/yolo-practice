@@ -1493,8 +1493,7 @@ handle(async () => {
   setStage("empty");
   state.meta = await api("/api/catalog");
   $("model").replaceChildren(...Object.entries(state.meta.models).map(([key, model]) => new Option(model.label, key)));
-  const r6 = $("model").querySelector('option[value="r6"]');
-  if (r6) r6.disabled = state.meta.models.r6.available === false;
+  for (const option of $("model").options) option.disabled = state.meta.models[option.value].available === false;
   $("model").value = state.meta.default_model;
   classOptions($("new-class"));
   updateProgress();

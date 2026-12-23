@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from demo import infer, webui
 from demo.dataset import save_png
 from demo.webui import EXPANDED_WEIGHTS, PROFILE, catalog, create_app
-from demo.webui_package import learning_records, merge_package
+from demo.webui_package import learning_records, merge_package, pending_sealed_digests
 from demo.webui_review import export_dataset, initial_review, read_json, review_view, write_json
 
 
@@ -70,6 +70,8 @@ class WebUICatalog(unittest.TestCase):
             "generator": "发电机", "earthing_switch": "接地开关", "surge_arrester": "避雷器",
             "fuse": "熔断器", "current_transformer": "电流互感器", "voltage_transformer": "电压互感器",
             "reactor": "电抗器", "capacitor": "电容器", "motor": "电动机", "load_switch": "负荷开关",
+            "earth": "接地符号", "resistor": "电阻器", "contactor": "接触器",
+            "cable_termination": "电缆终端头", "outgoing_feeder_end": "出线端",
             "unknown": "无法确认",
         })
 
@@ -243,6 +245,34 @@ class WebUI(unittest.TestCase):
         with patch.object(infer, "infer", side_effect=self.recognize):
             _, job = self.upload(model="baseline")
         self.assertEqual((job["status"], job["model"]), ("done", "baseline"))
+
+    def test_r7_is_opt_in_and_only_listed_with_its_profile(self):
+        self.install_r6_profile()
+        self.enterContext(patch.object(webui, "R7_PROFILE", self.root / "missing_r7.json"))
+        self.assertNotIn("r7", self.client.get("/api/catalog").json()["models"])
+        response = self.client.post("/api/upload", data={"model": "r7"},
+                                    files={"file": ("fixture.png", self.png.read_bytes())})
+        self.assertEqual(response.status_code, 409)
+        profile = self.root / "r7_profile.json"
+        classes = [{"id": index, "name": name, "tag": name[:2].upper(), "status": "experimental"}
+                   for index, name in enumerate(catalog())]
+        write_json(profile, {"weights": "r7.pt", "weights_sha256": "0" * 64, "classes": classes,
+                             "model_class_ids": list(range(len(infer.EXPANDED_NAMES))),
+                             "detection": {"imgsz": 640, "tile_size": 896}})
+        self.enterContext(patch.object(webui, "R7_PROFILE", profile))
+        meta = self.client.get("/api/catalog").json()
+        self.assertEqual(meta["default_model"], "r6")
+        self.assertEqual(list(meta["models"]), ["r6", "r7", "baseline", "cli"])
+        self.assertIn("实验", meta["models"]["r7"]["label"])
+
+        def r7(args):
+            self.assertEqual(args.device_profile, profile)
+            self.assertTrue(args.slanted and args.r6_topology)
+            return self.recognize(args, infer.DEFAULT_WEIGHTS)
+
+        with patch.object(infer, "infer", side_effect=r7):
+            _, job = self.upload(model="r7")
+        self.assertEqual((job["status"], job["model"]), ("done", "r7"))
 
     def test_page_falls_back_to_the_five_class_baseline_without_r6(self):
         meta = self.client.get("/api/catalog").json()
@@ -574,6 +604,21 @@ class WebUI(unittest.TestCase):
             response = self.client.post("/api/upload", files={"file": ("fixture.png", self.png.read_bytes())})
         self.assertEqual(response.status_code, 403)
         self.assertIn("封存测试集登记", response.json()["detail"])
+
+    def test_sealed_role_refusals_name_the_role(self):
+        digest = infer.sha256(self.png)
+        expected = {"external_val": "外部验证集", "test_b": "Test-B", "test_s2": "Test-S2"}
+        for role, text in expected.items():
+            registry = [{"drawing_id": "external_test", "sha256": "a" * 64, "source": ""},
+                        {"drawing_id": "sealed_fixture", "split": "sealed", "annotation": role,
+                         "sha256": digest, "source": ""}]
+            with patch.object(infer, "rows", return_value=registry), patch.object(infer, "infer") as recognize:
+                response = self.client.post("/api/upload", files={"file": ("renamed.png", self.png.read_bytes())})
+            self.assertEqual(response.status_code, 403)
+            self.assertIn(text, response.json()["detail"])
+            recognize.assert_not_called()
+            with patch.object(infer, "rows", return_value=registry):
+                self.assertEqual(pending_sealed_digests(), {digest: infer.SEALED_ROLE_MESSAGES[role]})
 
     def test_merge_refuses_drawings_sealed_pending_role(self):
         with patch.object(infer, "infer", side_effect=self.recognize):

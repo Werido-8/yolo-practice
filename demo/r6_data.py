@@ -545,7 +545,8 @@ def build(root=ROOT, spec_path=None, work=WORK):
 
 def verify_manifest(root=ROOT):
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    if manifest["training_names"] != class_names():
+    names = manifest["training_names"]
+    if names != class_names()[:len(names)]:
         raise ValueError("Manifest class order differs from the catalog")
     if sha256(root / "source_groups.csv") != manifest["source_groups_sha256"]:
         raise ValueError("Source groups changed after the manifest")

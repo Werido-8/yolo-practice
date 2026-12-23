@@ -1,0 +1,56 @@
+from collections import Counter
+import unittest
+
+import numpy as np
+
+from demo.eval_test_s2 import core_box, merge_arrester_earth, references, visual_names
+from demo.r7_training import NAMES
+
+SA, E, CB = NAMES.index("surge_arrester"), NAMES.index("earth"), NAMES.index("circuit_breaker")
+MAPPING = [{"provisional_visual_id": "0", "visual_en": "breaker"},
+           {"provisional_visual_id": "8", "visual_en": "surge_arrester"},
+           {"provisional_visual_id": "13", "visual_en": "ground"},
+           {"provisional_visual_id": "14", "visual_en": "resistor"},
+           {"provisional_visual_id": "14", "visual_en": "resistor"}]
+
+
+class TestS2ConversionTest(unittest.TestCase):
+    def test_visual_ids_map_by_name(self):
+        self.assertEqual(visual_names(MAPPING), {0: CB, 8: SA, 13: E, 14: NAMES.index("resistor")})
+        with self.assertRaises(ValueError):
+            visual_names([*MAPPING, {"provisional_visual_id": "0", "visual_en": "fuse"}])
+
+    def test_core_box_accepts_declared_forms_only(self):
+        self.assertEqual(core_box({"alt_core_cx": "0.5", "alt_core_cy": "0.5", "alt_core_width": "0.1",
+                                   "alt_core_height": "0.2"}, 100, 100), [45, 40, 55, 60])
+        self.assertEqual(core_box({"alt_core_x0": "10", "alt_core_y0": "20", "alt_core_x1": "30",
+                                   "alt_core_y1": "40"}, 100, 100), [10, 20, 30, 40])
+        self.assertIsNone(core_box({"alt_core_cx": "0.5", "alt_core_cy": ""}, 100, 100))
+        self.assertIsNone(core_box({"alt_core_left": "0.5"}, 100, 100))
+
+    def test_arrester_takes_the_nearest_earth_on_its_axis_once(self):
+        boxes = [(SA, 100, 100, 120, 150), (E, 98, 180, 122, 195), (E, 98, 300, 122, 315),
+                 (SA, 300, 100, 320, 150), (E, 400, 160, 420, 175)]
+        log = Counter()
+        out, used, merged = merge_arrester_earth(list(boxes), SA, E, log)
+        self.assertEqual(used, {1})
+        self.assertIn((SA, 98, 100, 122, 195), out)
+        self.assertIn((SA, 300, 100, 320, 150), out)
+        self.assertEqual(log, Counter(c2_arrester_merged_with_earth=1, c2_arrester_without_earth=1))
+
+    def test_breaker_group_is_replaced_by_its_core_box(self):
+        image = np.full((100, 100, 3), 255, np.uint8)
+        labels = "0 0.5 0.5 0.4 0.6\n8 0.2 0.2 0.1 0.2\n"
+        instances = [{"image": "page.png", "visual_id": "0", "cx": "0.5", "cy": "0.5", "width": "0.4",
+                      "height": "0.6", "alt_core_cx": "0.5", "alt_core_cy": "0.5", "alt_core_width": "0.2",
+                      "alt_core_height": "0.2"}]
+        log = Counter()
+        raw, converted, _ = references(image, labels, instances, visual_names(MAPPING), log)
+        self.assertEqual(raw[0], (CB, 30, 20, 70, 80))
+        self.assertEqual(converted[0], (CB, 40, 40, 60, 60))
+        self.assertEqual(log["c1_breaker_replaced_by_core"], 1)
+        self.assertEqual(log["c2_arrester_without_earth"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

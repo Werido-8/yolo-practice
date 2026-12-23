@@ -23,6 +23,7 @@ def main():
     variants.add_argument("--device-classes", action="store_true")
     variants.add_argument("--core-classes", action="store_true")
     variants.add_argument("--r6-dataset", type=Path, help="Prepared R6 dataset with frozen family holdout")
+    variants.add_argument("--r7-dataset", type=Path, help="Prepared R7 dataset, continued from R6 best.pt")
     args = parser.parse_args()
     run = Path("runs") / args.name
     dataset = Path("data/expanded_devices" if args.expanded else "data")
@@ -55,6 +56,14 @@ def main():
         weights = R5_WEIGHTS
         if sha256(weights) != R5_SHA256:
             raise ValueError("R6 initialization differs from the recorded R5 checkpoint")
+    if args.r7_dataset:
+        from .r7_training import CONFIG, R6_SHA256, R6_WEIGHTS, R7Trainer, validate_prepared as validate_r7
+
+        dataset = args.r7_dataset
+        summary = validate_r7(dataset)
+        weights = R6_WEIGHTS
+        if sha256(weights) != R6_SHA256:
+            raise ValueError("R7 initialization differs from the recorded R6 checkpoint")
     options = dict(data=str((dataset / "data.yaml").resolve()), epochs=24 if args.epochs is None else args.epochs,
                    imgsz=512, batch=4, workers=0, device="cpu", seed=42,
                    project=str(run.parent.resolve()), name=run.name, exist_ok=True,
@@ -64,7 +73,7 @@ def main():
                    val=True, save=True, amp=False)
     if args.core_classes:
         options.update(deterministic=True, warmup_epochs=2.0)
-    if args.r6_dataset:
+    if args.r6_dataset or args.r7_dataset:
         options.update(json.loads(CONFIG.read_text(encoding="utf-8")))
         if args.epochs is not None:
             options["epochs"] = args.epochs
@@ -97,15 +106,31 @@ def main():
                           development_role="post_training_only_frozen_source_family",
                           model_class_ids=summary["model_class_ids"],
                           checkpoint_initialization="r5_weights_with_class_rows_0_to_7_preserved")
+    if args.r7_dataset:
+        provenance.update(validation_role="frozen_r7_selection_checkpoint_selection",
+                          dataset_summary_sha256=sha256(dataset / "dataset_summary.json"),
+                          training_config_sha256=sha256(CONFIG),
+                          r7_manifest_sha256=summary["r7_manifest_sha256"],
+                          r7_split_freeze_sha256=summary["r7_split_freeze_sha256"],
+                          r6_holdout_sha256=summary["r6_holdout_sha256"],
+                          synthetic_tiles=summary["synthetic_tiles"],
+                          development_role="post_training_only_frozen_source_families",
+                          model_class_ids=summary["model_class_ids"],
+                          checkpoint_initialization="r6_weights_with_class_rows_copied_to_r7_indices")
     run.mkdir(parents=True, exist_ok=False)
     record = run / "provenance.json"
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     started = perf_counter()
-    if args.r6_dataset:
-        from .r6_training import inference_tile_size, validation_metrics, write_profile
+    if args.r6_dataset or args.r7_dataset:
+        if args.r6_dataset:
+            from .r6_training import inference_tile_size, validation_metrics, write_profile
+            trainer = R6Trainer
+        else:
+            from .r7_training import inference_tile_size, validation_metrics, write_profile
+            trainer = R7Trainer
 
         model = YOLO(weights)
-        metrics = model.train(trainer=R6Trainer, **options)
+        metrics = model.train(trainer=trainer, **options)
         provenance["best_selection_by_class"] = validation_metrics(metrics)
         development = model.val(data=options["data"], split="test", imgsz=options["imgsz"],
                                 batch=options["batch"], device="cpu", workers=0, plots=False,
@@ -116,9 +141,10 @@ def main():
     best = run / "weights/best.pt"
     provenance.update(status="completed", elapsed_seconds=round(perf_counter() - started, 2),
                       best_sha256=sha256(best))
-    if args.r6_dataset:
-        write_profile(run / "device_profile.json", best, provenance["best_sha256"],
-                      provenance["best_validation_by_class"], options["imgsz"],
+    if args.r6_dataset or args.r7_dataset:
+        # R7 enables a new class on checkpoint-selection evidence; development stays post-training only.
+        evidence = provenance["best_selection_by_class" if args.r7_dataset else "best_validation_by_class"]
+        write_profile(run / "device_profile.json", best, provenance["best_sha256"], evidence, options["imgsz"],
                       inference_tile_size(dataset))
     record.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
 

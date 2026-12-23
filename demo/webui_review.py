@@ -10,7 +10,9 @@ from uuid import uuid4
 from .dataset import sha256
 from .r6_data import yolo_text
 
-DEFERRED_CLASSES = {"load_switch", "motor"}
+# Classes that always go to the review queue: R7 experimental classes and classes deferred in the catalog.
+DEFERRED_CLASSES = {"load_switch", "motor", "contactor", "earth", "resistor", "cable_termination",
+                    "outgoing_feeder_end"}
 LOW_CONFIDENCE = 0.50
 OVERLAP_IOU = 0.25
 QUEUE_REASONS = ("low_confidence", "class_conflict", "overlap", "deferred_class_candidate")

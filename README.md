@@ -59,6 +59,9 @@ if (-not (Test-Path data/manifest.csv)) {
 五类基线 `runs/device_expansion/weights/best.pt` 识别断路器、隔离器、变压器、发电机和接地开关，仍可在页面选择，
 命令行显式指定该权重即可复现页面结果。页面也可选择 CLI 默认的三类权重 `runs/baseline/weights/best.pt`；
 命令行默认权重不变。R6 页面结果可用下面第二条命令复现。
+本机存在 `runs/core_classes_r7/device_profile.json` 时，页面会多出「R7 · 实验」可选项（默认仍为 R6）。
+R7 新增负荷开关、电动机、接触器三个实验类，数据与评估见 `training/13-r7-data.md`、`training/13-r7-training.md`。
+封存图纸（最终测试、external_val、Test-B、Test-S2）上传时会被拒绝，提示中写明命中的封存角色。
 Plant P1 通过页面上的专用入口打开，普通上传仍执行封存检查。
 
 ```powershell

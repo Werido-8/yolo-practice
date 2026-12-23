@@ -217,7 +217,8 @@ def prepare(manifest, holdout, output, legacy=ROOT):
         raise FileExistsError(output)
     with CATALOG.open(encoding="utf-8-sig", newline="") as file:
         catalog = {int(row["class_id"]): row["class_name"] for row in csv.DictReader(file)}
-    if catalog != dict(enumerate(NAMES)):
+    # Later rounds append catalog IDs; R6 keeps its own 13-class prefix.
+    if [catalog.get(i) for i in range(len(NAMES))] != NAMES:
         raise ValueError("R6 class IDs differ from the symbol catalog")
     drawings = r6_drawings(manifest, holdout)
     old, frozen, _, _ = reviewed_drawings(legacy)

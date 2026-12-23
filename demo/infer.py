@@ -178,6 +178,12 @@ def sealed_registration():
 SEALED_SPLIT = "sealed"
 SEALED_MESSAGE = "The confirmed final test PDF is sealed"
 PENDING_SEAL_MESSAGE = "This drawing is sealed pending role confirmation"
+# Confirmed sealed roles, keyed by the manifest annotation, so a refusal names the role that was hit.
+SEALED_ROLE_MESSAGES = {
+    "external_val": "This drawing is sealed as the external validation set",
+    "test_b": "This drawing is sealed as Test-B",
+    "test_s2": "This drawing is sealed as the Test-S2 synthetic stress test",
+}
 
 
 def sealed_registrations():
@@ -193,7 +199,9 @@ def sealed_registrations():
 
 
 def sealed_refusal(row):
-    return SEALED_MESSAGE if row["drawing_id"] == "external_test" else PENDING_SEAL_MESSAGE
+    if row["drawing_id"] == "external_test":
+        return SEALED_MESSAGE
+    return SEALED_ROLE_MESSAGES.get(row.get("annotation"), PENDING_SEAL_MESSAGE)
 
 
 def development_source_hash(source=None, *, digest=None):
