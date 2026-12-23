@@ -126,6 +126,7 @@ class WebUI(unittest.TestCase):
         ]))
         # Most tests exercise the page without the local R6 snapshot, so the five-class fallback applies.
         self.enterContext(patch.object(webui, "PROFILE", self.root / "missing_profile.json"))
+        self.enterContext(patch.object(webui, "R7_PROFILE", self.root / "missing_r7_profile.json"))
 
     def recognize(self, args, weights=Path("runs/device_expansion/weights/best.pt")):
         self.assertEqual(args.weights, weights)
@@ -223,6 +224,7 @@ class WebUI(unittest.TestCase):
                              "model_class_ids": list(range(len(infer.EXPANDED_NAMES))),
                              "detection": {"imgsz": 640, "tile_size": 896}})
         self.enterContext(patch.object(webui, "PROFILE", profile))
+        self.enterContext(patch.object(webui, "R7_PROFILE", self.root / "no_local_r7_profile.json"))
         return profile
 
     def test_r6_is_the_page_default_and_baselines_stay_selectable(self):
