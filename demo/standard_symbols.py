@@ -12,6 +12,7 @@ from PIL import Image
 
 from .catalog import CATALOG, STANDARD_FILES, load_catalog, training_names
 from .dataset import COMPILATION, sha256
+from .source_exclusions import SourceExclusions
 
 
 def standard_symbol_rect(page, symbol_id):
@@ -60,6 +61,9 @@ def trim_symbol(gray, *, pdf_grid=False):
 
 
 def extract(catalog, docs, output):
+    exclusions = SourceExclusions()
+    if exclusions.excludes(docs):
+        raise ValueError("Symbol source directory is excluded")
     entries = load_catalog(catalog)
     pending = []
     digests = {}
@@ -70,6 +74,8 @@ def extract(catalog, docs, output):
                 continue
             if entry.source_kind == "user_figure":
                 source = docs / "user_figures_20261222" / f"{entry.figure}.png"
+                if exclusions.excludes(source):
+                    raise ValueError("Symbol source image is excluded")
                 with Image.open(source) as image:
                     if entry.crop[2] > image.width or entry.crop[3] > image.height:
                         raise ValueError(f"{source}: crop lies outside image")
@@ -81,6 +87,8 @@ def extract(catalog, docs, output):
                 else:
                     source = docs / Path(COMPILATION).name
                 if source not in documents:
+                    if exclusions.excludes(source):
+                        raise ValueError("Symbol source PDF is excluded")
                     documents[source] = stack.enter_context(pymupdf.open(source))
                 page = documents[source][entry.physical_page - 1]
                 rect = (standard_symbol_rect(page, entry.symbol_id)

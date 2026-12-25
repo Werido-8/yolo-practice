@@ -10,7 +10,7 @@ const state = {
   pending: [], pendingId: null, boxes: [], statuses: {}, undoDepth: 0, indexes: {},
   addMode: false, pointer: null, view: null, bypassClick: false, saving: false,
   classFilter: null, queue: [], showAllClasses: false, layers: {}, lastAddClass: null,
-  savedNote: false, animation: null,
+  savedNote: false, animation: null, reviewState: "unreviewed", compare: null,
 };
 
 /* Fixed class styles. Nine validated hues; deferred classes reuse a sibling hue with a dashed
@@ -30,6 +30,7 @@ const CLASS_STYLE = {
   capacitor: {color: "#687a00", code: "C"},
   load_switch: {color: "#e8601c", code: "QL", dash: "7 4"},
   motor: {color: "#7048d8", code: "M", dash: "7 4"},
+  contactor: {color: "#d42f2f", code: "KM", dash: "7 4"},
   unknown: {color: "#5f6b73", code: "?", dash: "2 3"},
 };
 const FALLBACK_STYLE = {color: "#5f6b73", code: "·", dash: "2 3"};
@@ -39,7 +40,10 @@ const REASONS = {
   overlap: ["重叠", "与相邻框重叠（IoU ≥ 0.25）"],
   deferred_class_candidate: ["暂缓类别", "属于暂缓类别，模型尚未正式训练"],
 };
-const REVIEW_STATUS = {confirmed: "已确认", changed: "已改类别", added: "已补框"};
+const REVIEW_STATUS = {confirmed: "已确认", changed: "已改类别", added: "已补框", existing: "已有标注"};
+const TASK_STATUS = {unreviewed: "未核对", ai_checked: "AI 核对完成",
+  opus_approved: "Opus 审核通过（未经电气专业人员确认）", human_approved: "人工审核通过"};
+const ROLE_NAMES = {selection: "选权集", candidate_selection: "选权集", evaluation: "测试集答案"};
 const SPLIT_NAMES = {frozen_holdout: "冻结留出集", r6_family_development: "R6 同族开发集"};
 const resultLabels = {
   candidate: "候选", uncertain: "待确认", unconnected: "未连接", disconnected: "不连通",
@@ -171,6 +175,7 @@ async function openJob(id) {
   state.classFilter = null;
   state.savedNote = false;
   state.review = null;
+  state.compare = null;
   updateProgress();
   const location = new URL(window.location);
   location.searchParams.set("job", id);
@@ -221,6 +226,10 @@ async function openJob(id) {
   const modelLabel = state.meta.models[data.model]?.label || data.model;
   $("drawing-title").textContent = "第 " + source.page + " 页，" + modelLabel;
   $("drawing-title").title = $("drawing-title").textContent;
+  const others = ["r6", "r7"].filter(key => key !== data.model && state.meta.models[key]?.available);
+  $("compare-model").replaceChildren(...others.map(key => new Option(state.meta.models[key].label, key)));
+  $("compare").disabled = !others.length;
+  $("compare").setAttribute("aria-pressed", "false");
   buildScene();
   setStage("ready");
   fit();
@@ -248,13 +257,18 @@ async function start(path, fields) {
 function replay() {
   let boxes = new Map(state.review.original_predictions.map(box => [box.id, box]));
   let statuses = {};
+  let reviewState = "unreviewed";
   const snapshots = [];
   for (const edit of [...state.review.actions, ...state.changes]) {
     if (edit.kind === "undo") {
-      [boxes, statuses] = snapshots.pop();
+      [boxes, statuses, reviewState] = snapshots.pop();
       continue;
     }
-    snapshots.push([new Map(boxes), {...statuses}]);
+    snapshots.push([new Map(boxes), {...statuses}, reviewState]);
+    if (edit.kind === "approve") reviewState = "human_approved";
+    else if (edit.kind === "opus_approve") reviewState = "opus_approved";
+    else if (edit.kind === "ai_check") reviewState = "ai_checked";
+    else if (["add", "change_class", "delete", "resize", "reopen"].includes(edit.kind)) reviewState = "unreviewed";
     const previous = boxes.get(edit.id);
     switch (edit.kind) {
       case "add":
@@ -268,6 +282,9 @@ function replay() {
       case "change_class":
         boxes.set(edit.id, {...previous, class: edit.class, review_status: "changed"});
         break;
+      case "resize":
+        boxes.set(edit.id, {...previous, bbox_px: edit.bbox_px, review_status: "changed"});
+        break;
       case "confirm":
         boxes.set(edit.id, {...previous, review_status: "confirmed"});
         break;
@@ -279,6 +296,7 @@ function replay() {
   state.boxes = [...boxes.values()];
   state.indexes.boxes = boxes;
   state.statuses = statuses;
+  state.reviewState = reviewState;
   state.undoDepth = snapshots.length;
 }
 
@@ -338,6 +356,11 @@ function updateProgress() {
   const ready = Boolean(state.review);
   $("save").disabled = !ready || state.saving || !state.changes.length;
   $("undo").disabled = !ready || !state.undoDepth;
+  const approved = ready && state.reviewState === "human_approved";
+  $("complete").disabled = !ready || state.saving || (!approved && state.queueAll.length > 0);
+  $("complete").setAttribute("aria-pressed", String(approved));
+  $("complete").textContent = approved ? "撤销人工通过" : "人工审核通过";
+  $("drawing-review-state").textContent = ready ? TASK_STATUS[state.reviewState] : "";
   const saveState = $("save-state");
   if (!ready) {
     for (const id of ["progress-reviewed", "progress-total", "progress-remaining"]) $(id).textContent = "0";
@@ -390,7 +413,7 @@ function buildScene() {
     page: svg("image", {href: file("original.png"), x: 0, y: 0, width, height, class: "page",
                         preserveAspectRatio: "none"}),
     segments: svg("g"), nets: svg("g"), junctions: svg("g"), boxes: svg("g"), codes: svg("g"),
-    callout: svg("g", {"pointer-events": "none"}),
+    compare: svg("g", {"pointer-events": "none"}), callout: svg("g", {"pointer-events": "none"}),
   };
   const sheet = svg("rect", {x: 0, y: 0, width, height, fill: "#fff"});
   viewer.replaceChildren(sheet, ...Object.values(state.layers));
@@ -468,7 +491,53 @@ function renderOverlay() {
                                                "data-kind": "ports", "data-id": port.id}, color, 1.2)));
     }
   }
+  L.compare.replaceChildren();
+  for (const [boxes, color] of state.compare ? [[state.compare.only_base, "#5f6b73"], [state.compare.only_other, "#c2187a"]] : []) {
+    for (const box of boxes) {
+      const [x, y, right, bottom] = box.bbox_px;
+      L.compare.append(svg("rect", nonScaling({x: x - marker, y: y - marker, width: right - x + 2 * marker,
+        height: bottom - y + 2 * marker, fill: "none", "stroke-dasharray": "6 3"}, color, 2.4)));
+      const code = svg("text", {x: right, y: bottom, dy: "1.1em", fill: color, class: "code"});
+      code.textContent = style(box.class).code;
+      L.compare.append(code);
+    }
+  }
   updateView();
+}
+
+/* Same page, second model: grey dashed boxes are found only by this page's model, magenta only by the other. */
+async function compareModels() {
+  if (state.compare) {
+    state.compare = null;
+    $("compare").setAttribute("aria-pressed", "false");
+    renderOverlay();
+    return;
+  }
+  const job = state.job;
+  const fields = new FormData();
+  fields.set("model", $("compare-model").value);
+  $("compare").disabled = true;
+  $("compare").textContent = "对比中";
+  try {
+    const result = await api("/api/jobs/" + job + "/compare", {method: "POST", body: fields});
+    if (state.job !== job) return;
+    state.compare = result;
+    $("compare").setAttribute("aria-pressed", "true");
+    renderOverlay();
+    const list = boxes => {
+      const counts = new Map();
+      for (const box of boxes) counts.set(box.class, (counts.get(box.class) || 0) + 1);
+      return [...counts].map(([name, count]) => zh(name) + " " + count).join("、") || "无";
+    };
+    const base = result.base_model.toUpperCase();
+    const other = result.model.toUpperCase();
+    message(base + " 与 " + other + " 对比", "两者都识别到 " + result.both + " 个。只有 " + base + "（灰色虚线）：" +
+            list(result.only_base) + "。只有 " + other + "（洋红虚线）：" + list(result.only_other) +
+            "。以人工核对为准，多识别不等于更准。", {tone: "info"});
+  } finally {
+    $("compare").disabled = false;
+    $("compare").textContent = "对比";
+  }
 }
 
 function unitsPerPixel() {
@@ -734,7 +803,7 @@ function confidenceRow(value) {
   const row = html("div", null, "confidence");
   row.append(html("span", "置信度"));
   if (value === null || value === undefined) {
-    row.append(html("span", "手工补框，无置信度"));
+    row.append(html("span", "人工标注，无置信度"));
     return row;
   }
   const low = value < 0.5;
@@ -1199,7 +1268,8 @@ async function save() {
   state.saving = true;
   updateProgress();
   try {
-    const saved = await api("/api/jobs/" + job + "/review", {
+    const human = state.reviewState === "human_approved" || actions.some(edit => edit.kind === "approve");
+    const saved = await api("/api/jobs/" + job + "/review" + (human ? "/human-approval" : ""), {
       method: "PUT", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({revision: state.review.revision, actions}),
     });
@@ -1209,7 +1279,7 @@ async function save() {
     refresh();
     const progress = saved.progress;
     message("已保存，可导出", "第 " + saved.revision + " 版核对记录已写入；本图已核对 " + progress.reviewed + " / " +
-            progress.total + "，剩余 " + progress.remaining + "。点击“导出核对包”生成训练用的核对包。");
+            progress.total + "，剩余 " + progress.remaining + "。图纸状态为“" + TASK_STATUS[saved.review_state] + "”。");
   } catch (error) {
     if (error.status === 409) error.message = "核对记录已在别处更新。请刷新页面重新打开本图后再保存。";
     throw error;
@@ -1258,13 +1328,15 @@ async function exportPackage() {
   button.textContent = "正在导出";
   try {
     const result = await api("/api/exports", {method: "POST"});
-    const totals = {confirm: 0, change_class: 0, delete: 0, add: 0};
+    const totals = {confirm: 0, change_class: 0, delete: 0, add: 0, resize: 0};
     for (const counts of Object.values(result.by_class || {})) {
       for (const key of Object.keys(totals)) totals[key] += counts[key] || 0;
     }
     const unsaved = state.changes.length ? "注意：本图还有 " + state.changes.length + " 项修改未保存，未包含在核对包中。" : "";
-    message("核对包已导出", "包含 " + result.drawings + " 张图纸的核对记录：确认 " + totals.confirm + "，改类别 " +
-            totals.change_class + "，删除 " + totals.delete + "，补框 " + totals.add + "。" + unsaved,
+    message("核对包已导出", "包含 " + result.drawings + " 张图纸的核对记录，其中 " + result.complete_drawings +
+            " 张经人工或 Opus 审核通过。确认 " + totals.confirm + "，改类别 " +
+            totals.change_class + "，删除 " + totals.delete + "，补框 " + totals.add +
+            "，调整框 " + totals.resize + "。" + unsaved,
             {path: result.path});
   } catch (error) {
     if (error.status === 409) error.message = "还没有已保存的核对记录。请先核对并保存，再导出核对包。";
@@ -1452,6 +1524,37 @@ $("pending-toggle").onclick = handle(async () => {
   }
   $("pending-dialog").showModal();
 });
+$("tasks-toggle").onclick = handle(async () => {
+  const tasks = await api("/api/tasks");
+  const approved = tasks.filter(task => task.status === "human_approved").length;
+  const opusApproved = tasks.filter(task => task.status === "opus_approved").length;
+  const checked = tasks.filter(task => task.status === "ai_checked").length;
+  $("tasks-summary").textContent = tasks.length ? "人工审核通过 " + approved + " 张，Opus 审核通过 " +
+    opusApproved + " 张，AI 核对完成 " + checked + " 张，未核对 " +
+    (tasks.length - approved - opusApproved - checked) + " 张。" : "没有核对任务。";
+  $("tasks-body").replaceChildren(...tasks.map(task => {
+    const row = html("tr");
+    const cell = html("td");
+    const open = html("button", task.drawing_id, "chip-button");
+    open.type = "button";
+    open.onclick = handle(() => {
+      const fields = new FormData();
+      fields.set("model", state.meta.models.r7?.available ? "r7" : $("model").value);
+      $("tasks-dialog").close();
+      return start("/api/tasks/" + encodeURIComponent(task.drawing_id), fields);
+    });
+    cell.append(open);
+    const note = html("td", task.reason);
+    if (ROLE_NAMES[task.role]) note.append(" ", html("span", ROLE_NAMES[task.role], "reason none"));
+    row.append(html("td", task.priority, "n"), cell, html("td", task.classes.map(classLabel).join("、")), note,
+               html("td", task.existing_labels, "n"), html("td", TASK_STATUS[task.status]));
+    return row;
+  }));
+  $("tasks-dialog").showModal();
+});
+$("tasks-close").onclick = () => $("tasks-dialog").close();
+$("complete").onclick = () => action({kind: state.reviewState === "human_approved" ? "reopen" : "approve"});
+$("compare").onclick = handle(compareModels);
 $("pending-close").onclick = () => $("pending-dialog").close();
 $("learning-toggle").onclick = handle(async () => {
   $("learning-body").replaceChildren(html("p", "正在读取训练记录", "placeholder"));

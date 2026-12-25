@@ -118,6 +118,9 @@ def read_csv(path):
 # ---------------------------------------------------------------- downloads
 def render(downloads=DOWNLOADS):
     import pymupdf
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
 
     raw, out = downloads / "raw", downloads / "png"
     url = {source: link for source, _, link, _, _ in DOWNLOAD_ATTEMPTS}
@@ -125,16 +128,18 @@ def render(downloads=DOWNLOADS):
     for source, title, link, status, note in DOWNLOAD_ATTEMPTS:
         pdf, page_file = raw / source / "src.pdf", raw / source / "page.html"
         pages, digest = "", ""
-        if status == "downloaded":
+        if status == "downloaded" and not exclusions.excludes(pdf):
             if pdf.exists():
                 with pymupdf.open(pdf) as doc:
                     pages = doc.page_count
                 digest = sha256(pdf)
-            else:
+            elif not exclusions.excludes(page_file):
                 digest = sha256(page_file)
         sources.append([source, title, link, status, note, pages, digest, DOWNLOAD_FAMILY.get(source, "")])
     for drawing_id, source, page, clip, note in PDF_RENDERS:
         pdf = raw / source / "src.pdf"
+        if exclusions.excludes(pdf):
+            continue
         with pymupdf.open(pdf) as doc:
             pix = doc[page - 1].get_pixmap(dpi=DPI, clip=pymupdf.Rect(*clip), colorspace=pymupdf.csRGB, alpha=False)
             image = cv2.cvtColor(np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3),
@@ -144,6 +149,8 @@ def render(downloads=DOWNLOADS):
         drawings.append([drawing_id, source, DOWNLOAD_FAMILY[source], url[source], page, " ".join(map(str, clip)),
                          DPI, image.shape[1], image.shape[0], sha256(path), sha256(pdf), note])
     for drawing_id, source, relative, note in WEB_IMAGES:
+        if exclusions.excludes(raw / relative):
+            continue
         image = read_image(raw / relative)
         path = out / f"{drawing_id}.png"
         write_png(path, image)
@@ -158,8 +165,17 @@ def render(downloads=DOWNLOADS):
 
 # ---------------------------------------------------------------- source groups
 def package_rows(package=PACKAGE):
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
     rows = []
-    for row in read_csv(package / "图纸清单.csv"):
+    inventory = package / "图纸清单.csv"
+    if exclusions.excludes(inventory):
+        raise ValueError("Drawing inventory is excluded")
+    for row in read_csv(inventory):
+        if (row.get("split") == "sealed" or exclusions.excludes(row.get("source"))
+                or exclusions.excludes(package / row["file"], row["sha256"])):
+            continue
         if sha256(package / row["file"]) != row["sha256"]:
             raise ValueError(f"Package image differs from its listed digest: {row['file']}")
         rows.append(row)
@@ -265,7 +281,12 @@ def protected_views():
 
 
 def dedup(root=ROOT):
-    rows = read_csv(root / "source_groups.csv")
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
+    rows = [row for row in read_csv(root / "source_groups.csv")
+            if row.get("split") != "sealed" and not exclusions.excludes(
+                candidate_path(row), row.get("source_sha256"), row.get("png_sha256"), row.get("sha256"))]
     hashes, families = {}, {}
     for row in rows:
         key = row["drawing_id"] or f"ref:{Path(row['file']).stem}"

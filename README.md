@@ -1,5 +1,7 @@
 # 电气一次接线图 YOLO 最小 Demo
 
+**换电脑继续训练：** 从 [交接文档](handoff/README.md) 开始。
+
 本地 Python 流程从 PDF 原图或页面区域提取设备框、导线、候选端口和线网，输出 JSON 和三张叠加／拓扑图。所有 PDF、标注、训练和推理均保留在本机。当前交付有可复现的 CPU 权重及同源整图运行产物，厂内最终图已登记并封存。
 
 ## 本机环境
@@ -82,12 +84,14 @@ YOLO 标签使用标签类别表的目录编号，支持导出模型类别以外
 
 ```powershell
 $package = .venv/Scripts/python.exe -m demo.webui export-package
-.venv/Scripts/python.exe -m demo.webui merge --package $package --output webui_data/next_round
+.venv/Scripts/python.exe -m demo.review_intake check $package    # 只检查，不改数据
+.venv/Scripts/python.exe -m demo.review_intake import $package   # 检查并归档
+.venv/Scripts/python.exe -m demo.review_intake status            # 是否具备启动下一轮训练的条件
 ```
 
-合并命令默认读取核心类别和 R6 整图清单，也可重复传入 `--base` 指定其他清单。它生成下一轮整图清单与标签，并按来源组分开存放训练集和开发留出集。训练图族进入训练集，厂站 P1 只进入开发留出集，封存测试图纸仍被拒绝；已登记的评估页即使所属图族有训练页，也只进入开发留出集。只有复核完成（无剩余待确认框）的页面才进入合并结果并替换同一页的原始标注，未完成的记录列入清单的 `held_reviews`，同一页不会重复放入。本地清单缺少封存测试集登记时，上传、导出和合并都会拒绝继续。导出时无法读取的复核记录会被跳过，并在返回结果和 `stats.json` 的 `skipped` 中列出。清单记录每张复核图的进度和无法确认的实例数；“无法确认”框仅保留在复核包和统计中。该命令只生成数据。
+入库命令只检查和归档数据，不启动训练。一张图要进入训练，必须核对完全部识别框、在页面确认“人工审核通过”、填写图纸来源，并且与测试集、选权集既不同源也不同图。AI 核对完成的记录等待人工审核。封存图纸会被拒绝，人工通过的测试集核对结果只存为答案修正。规则见 `training/14-r8-governance.md`。
 
-学习记录从本机 R5、R6 训练产物读取。后续训练可在 `runs/review_rounds/` 按轮次写入 JSON 记录，包含 `round`、`used_review_revisions`（实际使用的复核 ID 到版本号）、`instances`（逐类真实训练整图实例数）和 `holdout`（留出集到逐类 `tp`、`fp`、`fn`）。合并清单提供候选版本号，训练记录只填实际使用的版本。
+学习记录从本机训练产物读取。后续训练可在 `runs/review_rounds/` 按轮次写入 JSON 记录，包含 `round`、`used_review_revisions`（实际使用的复核 ID 到版本号）、`instances`（逐类真实训练整图实例数）和 `holdout`（留出集到逐类 `tp`、`fp`、`fn`）。训练记录只填实际使用的版本。
 
 命令行也支持直接分析 PNG 和 JPG。
 

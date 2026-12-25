@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 
 from demo import infer, webui
 from demo.dataset import save_png
+from demo.r7_data import class_names
+from demo.review_intake import inspect
 from demo.webui import EXPANDED_WEIGHTS, PROFILE, catalog, create_app
-from demo.webui_package import learning_records, merge_package, pending_sealed_digests
+from demo.webui_package import learning_records, pending_sealed_digests
 from demo.webui_review import export_dataset, initial_review, read_json, review_view, write_json
 
 
@@ -340,25 +342,7 @@ class WebUI(unittest.TestCase):
             self.assertEqual(json.loads(package.read("stats.json"))["by_class"], result["by_class"])
         self.assertEqual(self.client.get("/api/learning-records").json()["reviews_waiting"], 1)
 
-        merged = merge_package(Path(result["path"]), self.root / "next", [])
-        row, = merged["drawings"]
-        self.assertEqual(row["family"], drawing["family"])
-        self.assertEqual(row["counts"], {"circuit_breaker": 1, "motor": 1, "disconnector": 1})
-        self.assertNotIn("unknown", merged["training_names"])
-        self.assertEqual(row["unresolved_instances"], 1)
         self.assertEqual(result["skipped"], [])
-
-    def test_merge_holds_partly_reviewed_page_without_base_row(self):
-        with patch.object(infer, "infer", side_effect=self.recognize):
-            path, _ = self.upload()
-        saved = self.client.put(path + "/review", json={"revision": 0, "actions": [{"kind": "confirm", "id": "d1"}]})
-        self.assertEqual(saved.json()["progress"]["remaining"], 2)
-        package = Path(self.client.post("/api/exports").json()["path"])
-        merged = merge_package(package, self.root / "next", [])
-        self.assertEqual((merged["drawings"], merged["merged_review_revisions"]), ([], {}))
-        held, = merged["held_reviews"]
-        self.assertEqual((held["base_drawing"], held["review_progress"]["remaining"]), (None, 2))
-        self.assertEqual(list((self.root / "next").rglob("*.txt")), [])
 
     def test_export_skips_and_reports_malformed_record(self):
         with patch.object(infer, "infer", side_effect=self.recognize):
@@ -387,7 +371,7 @@ class WebUI(unittest.TestCase):
         reply = self.client.post("/api/exports")
         self.assertEqual(reply.status_code, 409, reply.text)
 
-    def test_missing_seal_registry_fails_closed_for_upload_export_and_merge(self):
+    def test_missing_seal_registry_fails_closed_for_upload_export_and_import(self):
         with patch.object(infer, "infer", side_effect=self.recognize):
             path, _ = self.upload()
         self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": [{"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}).status_code, 200)
@@ -402,92 +386,8 @@ class WebUI(unittest.TestCase):
                 self.assertIn("封存测试集登记", response.json()["detail"])
                 self.assertEqual(self.client.post("/api/exports").status_code, 409)
                 with self.assertRaisesRegex(ValueError, "sealed test registry is unavailable"):
-                    merge_package(package, self.root / "refused", [])
-                self.assertFalse((self.root / "refused").exists())
+                    inspect(package)
         self.assertEqual(len(list((self.root / "storage" / "jobs").iterdir())), jobs)
-
-    def test_merge_keeps_registered_family_in_train_and_plant_in_holdout(self):
-        with patch.object(infer, "infer", side_effect=self.recognize), patch(
-            "demo.webui.source_group", return_value=("synthetic-family", "internal_val"),
-        ):
-            path, _ = self.upload()
-        self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": []}).status_code, 200)
-        package = Path(self.client.post("/api/exports").json()["path"])
-        destination = self.root / "base"
-        base = export_dataset(self.root / "storage", destination, list(catalog()))
-        base["drawings"][0]["split"] = "train"
-        write_json(destination / "manifest.json", base)
-        manifest = merge_package(package, self.root / "train-next", [destination / "manifest.json"])
-        row, = manifest["drawings"]
-        self.assertEqual((row["family"], row["split"], row["origin"]), ("synthetic-family", "train", "base0"))
-        held, = manifest["held_reviews"]
-        self.assertEqual((held["base_drawing"], held["review_progress"]["remaining"]), (row["drawing_id"], 3))
-        self.assertEqual(manifest["merged_review_revisions"], {})
-
-        actions = [{"kind": "confirm", "id": "d1"}]
-        done = self.client.post(path + "/batch-confirm", json={
-            "revision": 1, "class": "disconnector", "min_confidence": 0, "actions": actions})
-        self.assertEqual(done.json()["review"]["progress"]["remaining"], 0)
-        package = Path(self.client.post("/api/exports").json()["path"])
-        manifest = merge_package(package, self.root / "complete-next", [destination / "manifest.json"])
-        row, = manifest["drawings"]
-        self.assertEqual((row["family"], row["split"], row["origin"]), ("synthetic-family", "train", "review"))
-        self.assertEqual((manifest["held_reviews"], list(manifest["merged_review_revisions"].values())), ([], [2]))
-
-        # A different render of the same page is replaced rather than duplicated.
-        native = base["drawings"][0]
-        save_png(destination / native["image"], np.zeros((100, 120, 3), dtype=np.uint8))
-        native["image_sha256"] = infer.sha256(destination / native["image"])
-        write_json(destination / "manifest.json", base)
-        manifest = merge_package(package, self.root / "render-next", [destination / "manifest.json"])
-        row, = manifest["drawings"]
-        self.assertEqual(row["origin"], "review")
-        self.assertEqual(len(list((self.root / "render-next" / "images").rglob("*.png"))), 1)
-
-        digest = infer.sha256(self.png)
-        with patch("demo.webui_package.sealed_digest", return_value=digest):
-            with self.assertRaisesRegex(ValueError, "sealed"):
-                merge_package(package, self.root / "sealed-next", [])
-            self.assertFalse((self.root / "sealed-next").exists())
-        review_path, = (self.root / "storage" / "reviews").glob("*.json")
-        record = read_json(review_path)
-        record["source"].update(dataset_role="development_plant_p1", split="train", sha256="b" * 64)
-        write_json(review_path, record)
-        with patch("demo.webui_package.sealed_digest", return_value="b" * 64):
-            plant_package = Path(self.client.post("/api/exports").json()["path"])
-            manifest = merge_package(plant_package, self.root / "plant-next", [])
-            plant, = manifest["drawings"]
-            self.assertEqual(plant["split"], "holdout_internal")
-            self.assertTrue((self.root / "plant-next" / plant["labels"]).is_file())
-
-    def test_merge_keeps_registered_holdout_page_out_of_a_training_family(self):
-        with patch.object(infer, "infer", side_effect=self.recognize), patch(
-            "demo.webui.source_group", return_value=("synthetic-family", "holdout_internal"),
-        ):
-            path, _ = self.upload()
-        complete = {"revision": 0, "actions": [{"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}
-        self.assertEqual(self.client.put(path + "/review", json=complete).status_code, 200)
-        package = Path(self.client.post("/api/exports").json()["path"])
-        destination = self.root / "base"
-        base = export_dataset(self.root / "storage", destination, list(catalog()))
-        row = base["drawings"][0]
-        save_png(destination / row["image"], np.zeros((100, 120, 3), dtype=np.uint8))
-        row.update(page=2, split="train", family="synthetic-family",
-                   image_sha256=infer.sha256(destination / row["image"]))
-        write_json(destination / "manifest.json", base)
-
-        def registered(digest, page):
-            return ("synthetic-family", "holdout_internal") if str(page) == "1" else None
-
-        with patch("demo.webui_package.textbook_group", side_effect=registered):
-            manifest = merge_package(package, self.root / "next", [destination / "manifest.json"])
-            splits = {item["origin"]: (item["family"], item["split"], item.get("split_rule"))
-                      for item in manifest["drawings"]}
-            self.assertEqual(splits["base0"], ("synthetic-family", "train", None))
-            self.assertEqual(splits["review"], ("synthetic-family", "holdout_internal", "registered_holdout_page"))
-            # The merged folder can itself serve as the base for the following round.
-            again = merge_package(package, self.root / "again", [self.root / "next" / "manifest.json"])
-        self.assertEqual(sorted(item["split"] for item in again["drawings"]), ["holdout_internal", "train"])
 
     def test_failed_analysis_reports_reason(self):
         with (
@@ -622,18 +522,72 @@ class WebUI(unittest.TestCase):
             with patch.object(infer, "rows", return_value=registry):
                 self.assertEqual(pending_sealed_digests(), {digest: infer.SEALED_ROLE_MESSAGES[role]})
 
-    def test_merge_refuses_drawings_sealed_pending_role(self):
+    def test_import_refuses_drawings_sealed_pending_role(self):
         with patch.object(infer, "infer", side_effect=self.recognize):
             path, _ = self.upload()
         self.assertEqual(self.client.put(path + "/review", json={"revision": 0, "actions": [
             {"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")]}).status_code, 200)
         package = Path(self.client.post("/api/exports").json()["path"])
         digest = infer.sha256(self.png)
-        with patch("demo.webui_package.pending_sealed_digests", return_value=frozenset({digest})):
-            with self.assertRaisesRegex(ValueError, "sealed pending role confirmation"):
-                merge_package(package, self.root / "pending-sealed", [])
-            self.assertFalse((self.root / "pending-sealed").exists())
+        registry = self.root / "registry"
+        write_json(registry / "registry.json", {"class_names": class_names(), "drawings": []})
+        with patch("demo.review_intake.pending_sealed_digests", return_value=frozenset({digest})), \
+                patch("demo.webui_package.pending_sealed_digests", return_value=frozenset({digest})):
+            result, = inspect(package, root=registry, archive=self.root / "archive")[0]
+            self.assertEqual(result["state"], "refused")
+            self.assertIn("sealed pending role confirmation", result["reasons"][0])
             self.assertEqual(self.client.post("/api/exports").status_code, 409)
+
+    def test_whole_drawing_check_needs_every_box_and_ends_with_an_edit(self):
+        with patch.object(infer, "infer", side_effect=self.recognize):
+            path, _ = self.upload()
+        approval = path + "/review/human-approval"
+        headers = {"origin": "http://127.0.0.1", "sec-fetch-site": "same-origin"}
+        approve = {"revision": 0, "actions": [{"kind": "approve"}]}
+        self.assertEqual(self.client.put(approval, json=approve).status_code, 403)
+        self.assertEqual(self.client.put(path + "/review", json=approve).status_code, 422)
+        early = self.client.put(approval, json=approve, headers=headers)
+        self.assertEqual(early.status_code, 422)
+        checked = self.client.put(path + "/review", json={"revision": 0, "actions": [
+            *({"kind": "confirm", "id": key} for key in ("d1", "d2", "d3")), {"kind": "ai_check"}]})
+        self.assertEqual(checked.json()["review_state"], "ai_checked")
+        self.assertEqual(self.client.post("/api/exports").json()["complete_drawings"], 0)
+        done = self.client.put(approval, json={**approve, "revision": 1}, headers=headers)
+        self.assertEqual(done.json()["review_state"], "human_approved")
+        self.assertEqual(self.client.post("/api/exports").json()["complete_drawings"], 1)
+        edited = self.client.put(path + "/review", json={"revision": 2, "actions": [{"kind": "delete", "id": "d3"}]})
+        self.assertEqual(edited.json()["review_state"], "unreviewed")
+        undo = {"revision": 3, "actions": [{"kind": "undo"}]}
+        self.assertEqual(self.client.put(path + "/review", json=undo).status_code, 422)
+        undone = self.client.put(approval, json=undo, headers=headers)
+        self.assertEqual(undone.json()["review_state"], "human_approved")
+
+    def test_task_brings_existing_labels_and_queues_only_new_model_boxes(self):
+        task = {"drawing_id": "known", "priority": 1, "classes": ["fuse"], "reason": "fixture", "family": "f",
+                "role": "train", "labels": [("circuit_breaker", 5, 5, 15, 20), ("fuse", 60, 60, 70, 80)],
+                "image": str(self.png), "image_sha256": infer.sha256(self.png)}
+        with patch("demo.webui.review_tasks", return_value=[task]), \
+                patch.object(infer, "infer", side_effect=self.recognize):
+            self.assertEqual(self.client.get("/api/tasks").json()[0]["status"], "unreviewed")
+            job = "/api/jobs/" + self.client.post("/api/tasks/known").json()["id"]
+            cutoff = time.monotonic() + 5
+            while time.monotonic() < cutoff and self.client.get(job).json()["status"] != "done":
+                time.sleep(.02)
+            review = self.client.get(job + "/analysis").json()["review"]
+            self.assertEqual([box["id"] for box in review["final_boxes"]], ["label-1", "label-2", "d2", "d3"])
+            self.assertEqual({item["id"] for item in review["queue"]}, {"d2", "d3"})
+            self.client.put(job + "/review", json={"revision": 0, "actions": [
+                {"kind": "delete", "id": "d2"}, {"kind": "confirm", "id": "d3"}, {"kind": "ai_check"}]})
+            self.assertEqual(self.client.get("/api/tasks").json()[0]["status"], "ai_checked")
+
+    def test_model_comparison_pairs_boxes_of_the_same_class(self):
+        def box(name, x, confidence=.9):
+            return {"id": f"{name}{x}", "class": name, "bbox_px": [x, 0, x + 10, 10], "confidence": confidence}
+
+        result = webui.pair_models([box("fuse", 0), box("fuse", 50)], [box("fuse", 1), box("motor", 50)])
+        self.assertEqual(result["both"], 1)
+        self.assertEqual([b["id"] for b in result["only_base"]], ["fuse50"])
+        self.assertEqual([b["id"] for b in result["only_other"]], ["motor50"])
 
     def test_pending_listing_and_unresolved_review(self):
         item = {"id": 1, "drawing_id": "pending", "candidate_class": "reactor",

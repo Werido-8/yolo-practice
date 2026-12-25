@@ -45,7 +45,7 @@ kbd {
 
 /* Controls */
 button, select, input { font: inherit; color: inherit; }
-button, select, input[type=number] {
+button, select, input[type=number], input[type=text] {
   height: 32px; border: 1px solid var(--rule-strong); border-radius: 4px; background: #fff; padding: 0 10px;
 }
 input[type=number] { font-family: var(--num); font-variant-numeric: tabular-nums; }
@@ -349,3 +349,9 @@ table.data td.n, table.data th.n { text-align: right; font-family: var(--num); f
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Source name, whole-drawing check and model comparison */
+#source-name { width: 150px; }
+#complete[aria-pressed=true] { background: var(--ok-ink); border-color: var(--ok-ink); }
+.compare-tools select { max-width: 130px; }
+#tasks-summary { padding: 0 0 8px; }

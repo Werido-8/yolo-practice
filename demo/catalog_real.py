@@ -77,6 +77,11 @@ def crop_view(gray, bounds):
 
 
 def audit_figures(pdf, figures, references, figure_dir):
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
+    if exclusions.excludes(figure_dir):
+        raise ValueError("Figure source directory is excluded")
     if sorted(row["figure"] for row in figures) != list(range(20, 35)):
         raise ValueError("Review must cover each of user figures 20–34 once")
     views = {str(page): image_view(pdf, int(page), xref) for page, xref in references.items()}
@@ -86,6 +91,8 @@ def audit_figures(pdf, figures, references, figure_dir):
     audited = []
     for row in figures:
         path = figure_dir / f"{row['figure']}.png"
+        if exclusions.excludes(path):
+            raise ValueError(f"Source figure {row['figure']} is excluded")
         with Image.open(path) as source:
             gray = np.asarray(source.convert("L"))
         figure_hash = perceptual_hash(crop_view(gray, row.get("figure_crop")))
@@ -114,6 +121,10 @@ def validate_boxes(boxes, width, height, class_count):
 
 
 def prepare(review_path, catalog, compilation, figure_dir, output):
+    from .source_exclusions import SourceExclusions
+
+    if SourceExclusions().excludes(compilation):
+        raise ValueError("Compilation source PDF is excluded")
     source_digest = sha256(compilation)
     if source_digest != TEXTBOOK_SHA256:
         raise ValueError("Textbook PDF does not match the frozen source")

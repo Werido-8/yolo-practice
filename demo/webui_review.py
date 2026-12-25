@@ -16,6 +16,28 @@ DEFERRED_CLASSES = {"load_switch", "motor", "contactor", "earth", "resistor", "c
 LOW_CONFIDENCE = 0.50
 OVERLAP_IOU = 0.25
 QUEUE_REASONS = ("low_confidence", "class_conflict", "overlap", "deferred_class_candidate")
+UNREVIEWED = "unreviewed"
+AI_CHECKED = "ai_checked"
+OPUS_APPROVED = "opus_approved"
+HUMAN_APPROVED = "human_approved"
+APPROVED_STATES = frozenset({HUMAN_APPROVED, OPUS_APPROVED})
+OPUS_REVIEW_NOTE = "opus_approved 的标注未经电气专业人员确认"
+
+
+def review_state(record):
+    if "review_state" in record:
+        return record["review_state"]
+    return HUMAN_APPROVED if record.get("page_complete") is True else UNREVIEWED
+
+
+def normalize_review(record):
+    if "review_state" in record:
+        return record
+    migrated = {key: value for key, value in record.items() if key != "page_complete"}
+    return {**migrated, "review_state": review_state(record), "actions": [
+        {**action, "kind": "approve"} if action["kind"] == "complete" else action
+        for action in record["actions"]
+    ]}
 
 
 def box_iou(a, b):
@@ -63,7 +85,7 @@ def review_view(record, topology):
     ))
     deleted = len(original.keys() - current.keys())
     total = len(boxes) + deleted
-    return {**record, "queue": queue, "progress": {
+    return {**normalize_review(record), "queue": queue, "progress": {
         "reviewed": total - len(queue), "remaining": len(queue), "total": total,
     }}
 
@@ -83,39 +105,78 @@ def write_json(path, data):
 def initial_review(source, predictions, job_id):
     return {
         "source": source, "image_job": job_id, "original_predictions": predictions,
-        "actions": [], "final_boxes": predictions, "pending": {}, "revision": 0,
+        "actions": [], "final_boxes": predictions, "pending": {}, "review_state": UNREVIEWED, "revision": 0,
     }
 
 
-def apply_actions(record, incoming, classes):
+def seeded_predictions(labels, devices, names):
+    """Existing labels first, then only the model boxes that no existing label of the same class explains."""
+    seeds = [{"id": f"label-{i + 1}", "class": name, "class_id": names.index(name), "bbox_px": list(box),
+              "confidence": None, "review_status": "existing"} for i, (name, *box) in enumerate(labels)]
+    extra = [device for device in devices if not any(
+        seed["class"] == device["class"] and box_iou(seed["bbox_px"], device["bbox_px"]) >= 0.5 for seed in seeds)]
+    return seeds + extra
+
+
+def replay_actions(record, classes):
+    """Replay persisted history, including earlier human approvals."""
+    record = normalize_review(record)
+    return _replay(record, record["actions"], classes)
+
+
+def apply_actions(record, incoming, classes, *, human=False, opus=False):
+    record = normalize_review(record)
+    if any(action["kind"] == "complete" or (action["kind"] == "approve" and not human)
+           for action in incoming):
+        raise ValueError("Approval requires the human review action")
+    if any(action["kind"] == "opus_approve" for action in incoming) and not opus:
+        raise ValueError("Opus approval requires a verified verdict")
+    updated = _replay(record, [*record["actions"], *incoming], classes)
+    if not human and updated["review_state"] == HUMAN_APPROVED:
+        raise ValueError("Automated edits cannot save an approved review")
+    return {**updated, "revision": record["revision"] + 1}
+
+
+def _replay(record, actions, classes):
     source = record["source"]
     boxes = {box["id"]: dict(box) for box in record["original_predictions"]}
-    pending, history, snapshots = {}, [], []
-    for action in [*record["actions"], *incoming]:
+    pending, status, snapshots = {}, UNREVIEWED, []
+    for action in actions:
         kind = action["kind"]
         if kind == "undo":
             if not snapshots:
                 raise ValueError("There is no action to undo")
-            boxes, pending = snapshots.pop()
+            boxes, pending, status = snapshots.pop()
         else:
-            snapshots.append((boxes.copy(), pending.copy()))
-        if kind == "add":
-            if action["id"] in boxes:
-                raise ValueError("A box with that ID exists")
+            snapshots.append((boxes.copy(), pending.copy(), status))
+        approvals = {"ai_check": AI_CHECKED, "opus_approve": OPUS_APPROVED, "approve": HUMAN_APPROVED}
+        if kind in approvals:
+            if any(box.get("confidence") is not None and not box.get("review_status") for box in boxes.values()):
+                raise ValueError("Every model box must be reviewed before the drawing is marked complete")
+            status = approvals[kind]
+        elif kind in {"add", "change_class", "delete", "resize", "reopen"}:
+            # An edit after the whole-drawing check asks for that check again.
+            status = UNREVIEWED
+        if kind in {"add", "resize"}:
             bounds = action["bbox_px"]
             x0, y0, x1, y1 = bounds
             if not (0 <= x0 < x1 <= source["width_px"] and 0 <= y0 < y1 <= source["height_px"]):
                 raise ValueError("Box must have positive area and fit inside the image")
+        if kind == "add":
+            if action["id"] in boxes:
+                raise ValueError("A box with that ID exists")
             name = action["class"]
             boxes[action["id"]] = {
                 "id": action["id"], "class": name, "class_id": classes.index(name),
                 "bbox_px": bounds, "confidence": None, "review_status": "added",
             }
+            if action.get("subtype"):
+                boxes[action["id"]]["subtype"] = action["subtype"]
             if action.get("pending_id") is not None:
                 pending[str(action["pending_id"])] = "added"
         elif kind == "unresolved":
             pending[str(action["pending_id"])] = "unresolved"
-        elif kind != "undo":
+        elif kind not in {"undo", "reopen"} and kind not in approvals:
             box = boxes.get(action["id"])
             if box is None:
                 raise ValueError("Box does not exist")
@@ -125,11 +186,17 @@ def apply_actions(record, incoming, classes):
                 name = action["class"]
                 boxes[action["id"]] = {**box, "class": name, "class_id": classes.index(name),
                                        "review_status": "changed"}
+                boxes[action["id"]].pop("subtype", None)
+                if action.get("subtype"):
+                    boxes[action["id"]]["subtype"] = action["subtype"]
+            elif kind == "resize":
+                boxes[action["id"]] = {**box, "bbox_px": bounds, "review_status": "changed"}
             elif kind == "confirm":
                 boxes[action["id"]] = {**box, "review_status": "confirmed"}
-        history.append(action)
-    return {**record, "final_boxes": list(boxes.values()), "actions": history, "pending": pending,
-            "revision": record["revision"] + 1}
+            else:
+                raise ValueError(f"Unknown review action: {kind}")
+    return {**record, "final_boxes": list(boxes.values()), "actions": actions, "pending": pending,
+            "review_state": status}
 
 
 def timestamp_actions(actions, pending_id, model=None):
@@ -162,9 +229,12 @@ def export_dataset(root, output, names, *, class_names_zh=None, records=None):
         source = record["source"]
         family = source["source_group"]
         split = source.get("split")
-        if (source.get("dataset_role") == "development_plant_p1"
+        if split == "candidate_selection" or record.get("role") == "candidate_selection":
+            registered[family] = "candidate_selection"
+        elif (source.get("dataset_role") == "development_plant_p1"
                 or split in {"holdout_internal", "internal_val", "val", "test"}):
-            registered[family] = "holdout_internal"
+            if registered.get(family) != "candidate_selection":
+                registered[family] = "holdout_internal"
         elif split in {"train", "train_candidate"}:
             # Holdout takes precedence if a registry contains conflicting assignments.
             registered.setdefault(family, "train")

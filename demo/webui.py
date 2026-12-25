@@ -22,14 +22,16 @@ from . import infer
 from .dataset import rows
 from .device_expansion import EXPANDED_NAMES
 from .labels import NAMES
-from .webui_package import BASE_MANIFESTS, export_package, learning_records, merge_package, textbook_group
+from .r6_data import read_image
+from .webui_package import BASE_MANIFESTS, export_package, learning_records, textbook_group
 from .webui_review import (
-    DEFERRED_CLASSES, apply_actions, export_dataset, initial_review, label_text, read_json,
-    review_view, timestamp_actions, write_json,
+    DEFERRED_CLASSES, UNREVIEWED, apply_actions, box_iou, export_dataset, initial_review, label_text, read_json,
+    review_state, review_view, seeded_predictions, timestamp_actions, write_json,
 )
 
 DATA = Path("webui_data")
 R6 = Path("data/original_labels/r6")
+R8 = Path("data/original_labels/r8")
 PROFILE = Path("runs/core_classes_r6/device_profile.json")
 R7_PROFILE = Path("runs/core_classes_r7/device_profile.json")
 STATIC = Path(__file__).with_name("webui_static")
@@ -162,6 +164,23 @@ def pending_source(drawing_id):
     raise ValueError("Pending drawing has no registered source")
 
 
+def review_tasks():
+    """Drawings that need a person before R8, joined with their registered image and existing labels."""
+    path, registry = R8 / "review_tasks.csv", R8 / "registry.json"
+    if not path.is_file() or not registry.is_file():
+        return []
+    data = read_json(registry)
+    drawings = {row["drawing_id"]: row for row in data["drawings"]}
+    tasks = []
+    for row in csv_rows(path):
+        drawing = drawings[row["drawing_id"]]
+        labels = [(data["class_names"][c], *box) for c, *box in drawing["boxes"] or []]
+        tasks.append({**row, "priority": int(row["priority"]), "classes": row["classes"].split("|"),
+                      "family": drawing["family"], "role": drawing["role"], "labels": labels,
+                      "image": drawing["image"], "image_sha256": drawing["image_sha256"]})
+    return sorted(tasks, key=lambda task: task["priority"])
+
+
 def source_group(digest, page, drawing=None):
     for entry in r6_drawings():
         if entry["image_sha256"] == digest:
@@ -170,7 +189,7 @@ def source_group(digest, page, drawing=None):
                      for entry in read_json(manifest)["drawings"]]
     for entry in base_drawings:
         if entry["source_sha256"] == digest and str(entry["page"]) == str(page):
-            return entry["family"], entry["split"]
+            return entry["family"], "train" if entry["split"] == "train" else "holdout_internal"
     textbook = textbook_group(digest, page)
     if textbook:
         # Registered pages keep their own split, even when the family also has training pages.
@@ -184,12 +203,30 @@ def source_group(digest, page, drawing=None):
     return row.get("drawing_family") or row.get("document_group") or f"source:{digest}", row.get("split", "")
 
 
+def pair_models(base, other):
+    """Greedy same-class pairing at IoU 0.5; what is left is found by one model only."""
+    remaining, both, only_other = list(base), 0, []
+    for device in sorted(other, key=lambda item: -item["confidence"]):
+        best = max((item for item in remaining if item["class"] == device["class"]),
+                   key=lambda item: box_iou(item["bbox_px"], device["bbox_px"]), default=None)
+        if best and box_iou(best["bbox_px"], device["bbox_px"]) >= 0.5:
+            remaining.remove(best)
+            both += 1
+        else:
+            only_other.append(device)
+    keep = ("id", "class", "bbox_px", "confidence")
+    return {"both": both, "only_base": [{k: item[k] for k in keep} for item in remaining],
+            "only_other": [{k: item[k] for k in keep} for item in only_other]}
+
+
 class Action(BaseModel):
-    kind: Literal["add", "confirm", "change_class", "delete", "undo", "unresolved"]
+    kind: Literal["add", "confirm", "change_class", "delete", "resize", "undo", "unresolved",
+                  "ai_check", "approve", "reopen"]
     id: Annotated[str, Field(pattern=r"^[\w-]{1,80}$")] | None = None
     class_name: str | None = Field(default=None, alias="class")
     bbox_px: tuple[float, float, float, float] | None = None
     pending_id: int | None = None
+    subtype: str | None = None
 
 
 class SaveReview(BaseModel):
@@ -237,7 +274,7 @@ def create_app(root=DATA):
             path = folder / "job.json"
             write_json(path, {**(read_json(path) if path.exists() else {}), **values})
 
-    def run(folder, model, source, page, dpi, kind, drawing, source_info):
+    def run(folder, model, source, page, dpi, kind, drawing, source_info, source_name):
         try:
             update(folder, status="running", progress=PROGRESS_ZH["Reading source"])
             output = folder / "analysis"
@@ -263,7 +300,8 @@ def create_app(root=DATA):
             key = hashlib.sha256(f'{info["sha256"]}:{info["page"]}:{raster_hash}'.encode()).hexdigest()
             update(folder, status="done", progress=PROGRESS_ZH["Analysis complete"], review_key=key,
                    review_source={**info, "source_group": family, "split": split,
-                                  "drawing_id": drawing or info["drawing_id"]})
+                                  "drawing_id": drawing or info["drawing_id"],
+                                  **({"source_name": source_name} if source_name else {})})
         except Exception as error:
             LOGGER.exception("Analysis failed for job %s", folder.name)
             update(folder, status="failed", progress=analysis_error(error))
@@ -277,12 +315,13 @@ def create_app(root=DATA):
         return folder
 
     def queue(folder, model, source=None, page=1, dpi=200, kind="image", drawing=None,
-              source_info=None, pending_id=None):
+              source_info=None, pending_id=None, source_name=None):
         with lock:
             update(folder, status="queued", progress=PROGRESS_ZH["Waiting for analysis"], model=model,
                    pending_id=pending_id)
             active.add(folder.name)
-            app.state.pool.submit(run, folder, model, source, page, dpi, kind, drawing, source_info)
+            app.state.pool.submit(run, folder, model, source, page, dpi, kind, drawing, source_info,
+                                  source_name)
         return {"id": folder.name}
 
     def get_job(job_id, ready=False):
@@ -305,9 +344,14 @@ def create_app(root=DATA):
     def get_review(folder, job):
         path = root / "reviews" / f'{job["review_key"]}.json'
         if path.is_file():
-            return path, read_json(path)
-        result = read_json(folder / "analysis" / "topology.json")
-        return path, initial_review(job["review_source"], result["devices"], folder.name)
+            record = read_json(path)
+            if job["review_source"].get("source_name"):
+                record["source"]["source_name"] = job["review_source"]["source_name"]
+            return path, record
+        devices = read_json(folder / "analysis" / "topology.json")["devices"]
+        if (folder / "labels.json").is_file():
+            devices = seeded_predictions(read_json(folder / "labels.json"), devices, names)
+        return path, initial_review(job["review_source"], devices, folder.name)
 
     def render_review(record):
         original = root / "jobs" / record["image_job"] / "analysis" / "topology.json"
@@ -336,7 +380,8 @@ def create_app(root=DATA):
 
     @app.post("/api/upload", status_code=202)
     def upload(file: UploadFile = File(), model: Model | None = Form(None),
-               page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600)):
+               page: int = Form(1, ge=1), dpi: int = Form(200, ge=36, le=600),
+               source_name: str = Form("", max_length=80)):
         model = chosen_model(model)
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
@@ -357,7 +402,8 @@ def create_app(root=DATA):
         file.file.seek(0)
         with source.open("wb") as target:
             shutil.copyfileobj(file.file, target)
-        return queue(folder, model, source, page, dpi, "pdf" if suffix == ".pdf" else "image")
+        return queue(folder, model, source, page, dpi, "pdf" if suffix == ".pdf" else "image",
+                     source_name=source_name.strip())
 
     @app.post("/api/plant-p1", status_code=202)
     def plant(model: Model | None = Form(None), dpi: int = Form(200, ge=36, le=600)):
@@ -383,6 +429,54 @@ def create_app(root=DATA):
         return queue(allocate(), chosen_model(model), source=source, drawing=item["drawing_id"],
                      source_info=info, pending_id=item_id)
 
+    @app.get("/api/tasks")
+    def tasks():
+        reviews = {}
+        with lock:
+            for path in (root / "reviews").glob("*.json"):
+                record = read_json(path)
+                reviews[record["source"]["sha256"]] = record
+        result = []
+        for task in review_tasks():
+            record = reviews.get(task["image_sha256"])
+            status = UNREVIEWED if record is None else review_state(record)
+            result.append({**{k: task[k] for k in ("drawing_id", "priority", "classes", "reason", "family", "role")},
+                           "existing_labels": len(task["labels"]), "status": status})
+        return result
+
+    @app.post("/api/tasks/{drawing_id}", status_code=202)
+    def open_task(drawing_id: str, model: Model | None = Form(None)):
+        task = next((task for task in review_tasks() if task["drawing_id"] == drawing_id), None)
+        if task is None:
+            raise HTTPException(404, "找不到这条核对任务。")
+        source = Path(task["image"])
+        if not source.is_file() or infer.sha256(source) != task["image_sha256"]:
+            raise HTTPException(409, "任务图纸不存在或已改动，请重新运行数据检查。")
+        folder = allocate()
+        write_json(folder / "labels.json", task["labels"])
+        split = {"train": "train", "candidate_train": "train", "candidate_selection": "candidate_selection"}.get(
+            task["role"], "holdout_internal")
+        return queue(folder, chosen_model(model), source=source, drawing=drawing_id,
+                     source_info={"family": task["family"], "split": split})
+
+    @app.post("/api/jobs/{job_id}/compare")
+    def compare(job_id: UUID, model: Literal["r6", "r7"] = Form()):
+        """Run another profile on the same raster and pair its boxes with this job's model boxes."""
+        folder, job = get_job(job_id, ready=True)
+        if not profiles()[model].is_file():
+            raise HTTPException(409, "本机没有这个模型。")
+        cached = folder / f"compare-{model}.json"
+        if not cached.is_file():
+            def detect():
+                weights, listed = infer.read_device_profile(profiles()[model])
+                known, settings = infer.profile_detection(profiles()[model], listed)
+                devices, _, _ = infer.detection(read_image(folder / "analysis" / "original.png"), weights, 0.25,
+                                                expected_names=known, **settings)
+                write_json(cached, devices)
+            app.state.pool.submit(detect).result()
+        return {"model": model, "base_model": job["model"],
+                **pair_models(read_json(folder / "analysis" / "topology.json")["devices"], read_json(cached))}
+
     @app.get("/api/jobs/{job_id}")
     def status(job_id: UUID):
         _, job = get_job(job_id)
@@ -396,7 +490,7 @@ def create_app(root=DATA):
         return {"topology": read_json(folder / "analysis" / "topology.json"), "review": render_review(record),
                 "model": job["model"], "pending_id": job["pending_id"]}
 
-    def save_review(job_id, edit, batch=False):
+    def save_review(job_id, edit, batch=False, *, human=False):
         folder, job = get_job(job_id, ready=True)
         with lock:
             path, record = get_review(folder, job)
@@ -416,7 +510,8 @@ def create_app(root=DATA):
                     actions.extend({"kind": "confirm", "id": key} for key in confirmed)
                     if not actions:
                         return {"review": render_review(record), "confirmed_ids": []}
-                updated = apply_actions(record, timestamp_actions(actions, job["pending_id"], job["model"]), names)
+                updated = apply_actions(record, timestamp_actions(actions, job["pending_id"], job["model"]),
+                                        names, human=human)
             except (KeyError, TypeError, ValueError) as error:
                 raise HTTPException(422, "无法应用核对操作，请检查所选设备和标注框。") from error
             write_json(path, updated)
@@ -426,6 +521,12 @@ def create_app(root=DATA):
     @app.put("/api/jobs/{job_id}/review")
     def save(job_id: UUID, edit: SaveReview):
         return save_review(job_id, edit)
+
+    @app.put("/api/jobs/{job_id}/review/human-approval")
+    def approve(job_id: UUID, edit: SaveReview, request: Request):
+        if request.headers.get("sec-fetch-site") != "same-origin" or not request.headers.get("origin"):
+            raise HTTPException(403, "请在核对页面确认人工审核。")
+        return save_review(job_id, edit, human=True)
 
     @app.post("/api/jobs/{job_id}/batch-confirm")
     def batch_confirm(job_id: UUID, edit: BatchConfirm):
@@ -470,10 +571,6 @@ def main():
     export = commands.add_parser("export", help="Export saved reviewed images and labels")
     export.add_argument("--output", type=Path, required=True)
     commands.add_parser("export-package", help="Zip all saved reviews")
-    merge = commands.add_parser("merge", help="Prepare the next-round data directory without training")
-    merge.add_argument("--package", type=Path, required=True)
-    merge.add_argument("--output", type=Path, required=True)
-    merge.add_argument("--base", type=Path, action="append", help="Base manifest, repeatable")
     args = parser.parse_args()
     if args.command == "export":
         classes = catalog()
@@ -482,9 +579,6 @@ def main():
         print(f"Exported {len(manifest['drawings'])} reviewed images to {args.output}")
     elif args.command == "export-package":
         print(export_package(DATA, catalog())["path"])
-    elif args.command == "merge":
-        manifest = merge_package(args.package, args.output, args.base or BASE_MANIFESTS)
-        print(f"Merged {len(manifest['drawings'])} drawings into {args.output}")
     else:
         import uvicorn
 

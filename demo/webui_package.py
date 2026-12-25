@@ -1,32 +1,28 @@
-"""Local review packages, next-round data merges, and training history."""
+"""Local review packages and training history. Packages enter the data archive through demo.review_intake."""
 
 import csv
-import hashlib
 import json
-import math
 import re
 import shutil
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .catalog_real import INTERNAL_VALIDATION_GROUPS
 from . import infer
-from .dataset import sha256
 from .device_classes import TEXTBOOK_SHA256
-from .webui_review import export_dataset, read_json, review_view, write_json
+from .webui_review import APPROVED_STATES, OPUS_REVIEW_NOTE, export_dataset, normalize_review, read_json, review_view, write_json
 
 BASE_MANIFESTS = (
     Path("data/original_labels/gbt_core/manifest.json"),
     Path("data/original_labels/r6/manifest.json"),
+    Path("data/original_labels/r7/manifest.json"),
 )
 RUNS = Path("runs")
-STAT_ACTIONS = ("confirm", "change_class", "delete", "add")
-# Registered evaluation pages stay held out even when their drawing family also trains.
-HOLDOUT_PAGE_RULE = "registered_holdout_page"
+STAT_ACTIONS = ("confirm", "change_class", "delete", "add", "resize")
 
 
 def source_guard(drawing, sealed, pending=()):
@@ -123,7 +119,7 @@ def export_package(root, classes):
         source_guard({**source, "source_sha256": source["sha256"], "source": source["drawing_id"]}, sealed, pending)
         for (name, kind), count in counts.items():
             stats[name][kind] += count
-        records.append((key, record))
+        records.append((key, normalize_review(record)))
     if not records:
         raise ValueError("没有可导出的核对记录，已保存的记录均无法读取。")
     exports = root / "exports"
@@ -148,8 +144,9 @@ def export_package(root, classes):
             drawing["review"] = f"reviews/{key}.json"
             drawing["review_revision"] = record["revision"]
             drawing["review_progress"] = review_view(record, topology)["progress"]
+            drawing["review_state"] = record["review_state"]
             write_json(directory / drawing["review"], record)
-        manifest.update(package_version=1, exported_at=timestamp.isoformat())
+        manifest.update(package_version=3, exported_at=timestamp.isoformat(), review_note=OPUS_REVIEW_NOTE)
         write_json(directory / "manifest.json", manifest)
         write_json(directory / "stats.json", {"drawings": len(records), "by_class": stats, "skipped": skipped})
         archive = Path(temp) / "package.zip"
@@ -158,176 +155,10 @@ def export_package(root, classes):
                 if path.is_file():
                     zipped.write(path, path.relative_to(directory).as_posix())
         archive.replace(package)
-    return {"path": package.as_posix(), "drawings": len(records), "by_class": stats, "skipped": skipped}
-
-
-def asset_name(name):
-    path = PurePosixPath(name)
-    if path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
-        raise ValueError("Invalid asset path")
-    return name
-
-
-def label_rows(data, source_names, dest_names):
-    lines, counts = [], Counter()
-    for line in data.decode("ascii").splitlines():
-        category, *coords = line.split()
-        index = int(category)
-        if not 0 <= index < len(source_names) or len(coords) != 4:
-            raise ValueError("Invalid YOLO class or box")
-        x, y, w, h = map(float, coords)
-        if (not all(math.isfinite(value) for value in (x, y, w, h)) or w <= 0 or h <= 0
-                or min(x-w/2, y-h/2) < -1e-6 or max(x+w/2, y+h/2) > 1+1e-6):
-            raise ValueError("YOLO box is outside the image")
-        name = source_names[index]
-        if name != "unknown":
-            lines.append(f"{dest_names.index(name)} {' '.join(coords)}\n")
-            counts[name] += 1
-    return "".join(lines), dict(counts)
-
-
-def base_registry(manifests, sealed, pending=()):
-    groups, views = {}, {}
-    for manifest in manifests:
-        for drawing in manifest["drawings"]:
-            family, split = drawing["family"], drawing["split"]
-            if split not in {"train", "holdout_internal"} or source_guard(drawing, sealed, pending) and split == "train":
-                raise ValueError("Invalid base split")
-            view = drawing["source_sha256"], str(drawing["page"])
-            if drawing.get("split_rule") == HOLDOUT_PAGE_RULE:
-                if split != "holdout_internal":
-                    raise ValueError("Invalid base split")
-            elif groups.setdefault(family, split) != split:
-                raise ValueError("Conflicting source groups in base manifests")
-            if views.setdefault(view, family) != family:
-                raise ValueError("Conflicting source groups in base manifests")
-    return groups, views
-
-
-def merge_package(package, output, base_paths=BASE_MANIFESTS):
-    """Combine whole-image records, keeping holdout separate from training material."""
-    if output.exists():
-        raise FileExistsError(output)
-    bases = [(path, read_json(path)) for path in base_paths]
-    sealed = sealed_digest()
-    pending = pending_sealed_digests()
-    groups, views = base_registry([manifest for _, manifest in bases], sealed, pending)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(package) as zipped, TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as temp:
-        if len(set(zipped.namelist())) != len(zipped.namelist()):
-            raise ValueError("Duplicate ZIP members")
-        review = json.loads(zipped.read("manifest.json"))
-        if review.get("package_version") != 1:
-            raise ValueError("Unsupported review package")
-        names = list(dict.fromkeys(
-            name for manifest in [*(base for _, base in bases), review]
-            for name in manifest["training_names"] if name != "unknown"
-        ))
-        directory = Path(temp) / "data"
-        records = {}
-        stems = set()
-
-        def add(row, source_names, open_asset, prefix, replace=False):
-            key = row["drawing_id"]
-            if not re.fullmatch(r"[\w.-]+", key) or key in {".", ".."}:
-                raise ValueError("Invalid drawing ID")
-            image_digest = row["image_sha256"]
-            if image_digest == sealed:
-                raise ValueError("The confirmed final test PDF is sealed")
-            if image_digest in pending:
-                raise ValueError(pending_refusal(pending, image_digest))
-            existing = records.get(image_digest)
-            if existing and (existing["family"], existing["split"]) != (row["family"], row["split"]):
-                raise ValueError("Identical image assigned to conflicting source groups")
-            if existing and not replace:
-                raise ValueError("Duplicate base image")
-            split = row["split"]
-            stem = existing["drawing_id"] if existing else f"{prefix}-{key}"
-            if not existing and stem.casefold() in stems:
-                raise ValueError("Duplicate drawing ID")
-            stems.add(stem.casefold())
-            image = f"images/{split}/{stem}.png"
-            labels = f"labels/{split}/{stem}.txt"
-            for dest in (image, labels):
-                (directory / dest).parent.mkdir(parents=True, exist_ok=True)
-            with open_asset(asset_name(row["image"])) as source, (directory / image).open("wb") as dest:
-                shutil.copyfileobj(source, dest)
-            if sha256(directory / image) != image_digest:
-                raise ValueError("Image digest mismatch")
-            with open_asset(asset_name(row["labels"])) as file:
-                data = file.read()
-            if hashlib.sha256(data).hexdigest() != row["labels_sha256"]:
-                raise ValueError("Label digest mismatch")
-            output_labels, counts = label_rows(data, source_names, names)
-            (directory / labels).write_bytes(output_labels.encode("ascii"))
-            entry = {k: row[k] for k in ("source_sha256", "page", "family", "split", "width", "height")}
-            if row.get("split_rule"):
-                entry["split_rule"] = row["split_rule"]
-            if replace:
-                entry["review_progress"] = row["review_progress"]
-                entry["unresolved_instances"] = row["counts"].get("unknown", 0)
-            records[image_digest] = dict(entry, drawing_id=stem, image=image, labels=labels,
-                                         image_sha256=image_digest, counts=counts,
-                                         labels_sha256=sha256(directory / labels), origin=prefix)
-
-        planned = []
-        for row in review["drawings"]:
-            plant = source_guard(row, sealed, pending)
-            view = row["source_sha256"], str(row["page"])
-            textbook = textbook_group(*view)
-            registered_family, registered_split = textbook or (row["family"], row["split"])
-            family = views.get(view, registered_family)
-            if textbook and registered_split == "holdout_internal" and not plant:
-                if views.setdefault(view, family) != family:
-                    raise ValueError("Conflicting review source group")
-                planned.append({**row, "family": family, "split": "holdout_internal",
-                                "split_rule": HOLDOUT_PAGE_RULE})
-                continue
-            if plant:
-                if groups.get(family) == "train":
-                    # The designated plant page always and exclusively stays in development.
-                    family = "development_plant_p1"
-                split = "holdout_internal"
-            else:
-                split = groups.get(family, registered_split)
-            if split not in {"train", "holdout_internal"} or groups.setdefault(family, split) != split:
-                raise ValueError("Conflicting review splits for source group")
-            views[view] = family
-            planned.append({**row, "family": family, "split": split})
-
-        for index, (path, manifest) in enumerate(bases):
-            for row in manifest["drawings"]:
-                add(row, manifest["training_names"], lambda name: (path.parent / name).open("rb"), f"base{index}")
-        by_view = {(record["source_sha256"], str(record["page"])): digest for digest, record in records.items()}
-        used, held = {}, []
-        for row in planned:
-            if row["drawing_id"] in used or any(item["drawing_id"] == row["drawing_id"] for item in held):
-                raise ValueError("Duplicate review ID")
-            view = row["source_sha256"], str(row["page"])
-            digest = by_view.get(view) or (row["image_sha256"] if row["image_sha256"] in records else None)
-            previous = records.get(digest)
-            if row["review_progress"]["remaining"]:
-                # Only completely reviewed pages become labels; unreviewed predictions never do.
-                held.append({"drawing_id": row["drawing_id"],
-                             "base_drawing": previous["drawing_id"] if previous else None,
-                             "review_revision": row["review_revision"],
-                             "review_progress": row["review_progress"]})
-                continue
-            if previous and digest != row["image_sha256"]:
-                # Another render of the same page is replaced, never duplicated.
-                for name in (previous["image"], previous["labels"]):
-                    (directory / name).unlink()
-                del records[digest]
-            add(row, review["training_names"], zipped.open, "review", replace=True)
-            by_view[view] = row["image_sha256"]
-            used[row["drawing_id"]] = row["review_revision"]
-        directory.mkdir(exist_ok=True)
-        manifest = {"schema_version": 1, "round": "next", "training_names": names,
-                    "drawings": list(records.values()), "merged_review_revisions": used,
-                    "held_reviews": held}
-        write_json(directory / "manifest.json", manifest)
-        directory.rename(output)
-    return manifest
+    complete = sum(row["review_state"] in APPROVED_STATES and not row["review_progress"]["remaining"]
+                   for row in manifest["drawings"])
+    return {"path": package.as_posix(), "drawings": len(records), "complete_drawings": complete,
+            "by_class": stats, "skipped": skipped}
 
 
 def training_rounds(runs):

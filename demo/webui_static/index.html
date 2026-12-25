@@ -26,12 +26,16 @@
         <input type="number" id="page" name="page" value="1" min="1" required></label>
       <label class="field narrow"><span class="field-name">分辨率 DPI</span>
         <input type="number" name="dpi" value="200" min="36" max="600" required></label>
+      <label class="field"><span class="field-name">图纸来源</span>
+        <input type="text" name="source_name" id="source-name" maxlength="80" placeholder="厂家、手册或工程名"
+               title="同一本手册或同一工程的图填同一个名称，用来避免训练和测试同源"></label>
       <label class="field"><span class="field-name">模型</span>
         <select name="model" id="model"></select></label>
       <button class="primary" id="analyze" type="submit">开始解析</button>
       <button id="plant" type="button" class="quiet">打开厂内图纸 P1</button>
     </form>
     <nav class="global-actions" aria-label="全局操作">
+      <button id="tasks-toggle" type="button" class="quiet">核对任务</button>
       <button id="pending-toggle" type="button" class="quiet">待确认清单</button>
       <button id="learning-toggle" type="button" class="quiet">学习记录</button>
       <button id="export-package" type="button">导出核对包</button>
@@ -50,6 +54,8 @@
     </div>
     <div class="save-state" id="save-state" data-state="idle">未打开图纸</div>
     <div class="save-actions">
+      <span id="drawing-review-state" role="status"></span>
+      <button id="complete" type="button" aria-pressed="false" disabled title="所有识别框核对完，并检查过没有漏标设备后再点">人工审核通过</button>
       <button id="undo" type="button" disabled title="Ctrl+Z">撤销</button>
       <button class="primary" id="save" type="button" disabled title="Ctrl+S">保存核对</button>
     </div>
@@ -84,6 +90,10 @@
           <label><input type="checkbox" value="segments"> 线段</label>
           <label><input type="checkbox" value="junctions"> 交点</label>
           <label><input type="checkbox" value="nets"> 网络</label>
+        </div>
+        <div class="tool-group compare-tools needs-drawing" role="group" aria-label="模型对比">
+          <select id="compare-model" aria-label="对比模型"></select>
+          <button id="compare" type="button" aria-pressed="false">对比</button>
         </div>
         <label class="threshold-filter">显示置信度 ≥
           <input type="number" id="confidence" value="0" min="0" max="1" step=".05"></label>
@@ -190,6 +200,17 @@
       <table class="data">
         <thead><tr><th>图纸</th><th>候选类别</th><th>描述</th><th>原因</th><th>状态</th></tr></thead>
         <tbody id="pending-body"></tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <dialog id="tasks-dialog" class="sheet wide">
+    <div class="dialog-heading"><h2>R8 核对任务</h2><button type="button" id="tasks-close" class="quiet">关闭</button></div>
+    <p class="note" id="tasks-summary"></p>
+    <div class="table-scroll">
+      <table class="data">
+        <thead><tr><th>优先级</th><th>图纸</th><th>重点核对</th><th>说明</th><th>已有标注</th><th>状态</th></tr></thead>
+        <tbody id="tasks-body"></tbody>
       </table>
     </div>
   </dialog>

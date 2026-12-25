@@ -69,8 +69,8 @@
 | 页 | 图族 | 用途 |
 |---|---|---|
 | 01 正泰中压方案 ×2 | GM_CHINT_MV | 训练（CT） |
-| 01 UniGear 方案 ×4 | GM_ABB_UNIGEAR | 训练（图上无启用类实例，作为难负样本页） |
-| 01 MVnex ×4 | GM_SCHNEIDER_MV | 训练（同上） |
+| 01 UniGear 方案 ×4 | GM_ABB_UNIGEAR | 训练（断路器、电流互感器、接地开关、电压互感器等，已标注） |
+| 01 MVnex ×4 | GM_SCHNEIDER_MV | 训练（同上，已标注） |
 | 02 毅能 TBBZ | GM_YINENG_TBBZ | 选权（电抗器、电容器、避雷器） |
 | 02 德勒 TBB10 | GM_DELLE | 排除：目录页分辨率低，符号仅 8–20 px |
 | 02 安科瑞 AZCL | GM_ACREL | 排除：补偿控制接线，属二次回路 |

@@ -131,7 +131,7 @@ def normalize_current_transformers(image, boxes):
     return [box for box in boxes if box not in paired] + combined, len(combined)
 
 
-def selected_tiles(image, boxes, ignored=()):
+def selected_tiles(image, boxes, ignored=(), *, include_tight_windows=False):
     height, width = image.shape[:2]
     if not boxes:
         return []
@@ -159,6 +159,16 @@ def selected_tiles(image, boxes, ignored=()):
         x0, y0, x1, y1 = fitted
         if members and not any(a < x1 and c > x0 and b < y1 and d > y0 for _, a, b, c, d in ignored):
             candidates.append((fitted, members))
+    if include_tight_windows and ignored:
+        covered = {box for _, members in candidates for box in members}
+        for box in boxes:
+            if box in covered:
+                continue
+            fitted, members = fit_labels(box[1:], boxes)
+            x0, y0, x1, y1 = fitted
+            if not any(a < x1 and c > x0 and b < y1 and d > y0 for _, a, b, c, d in ignored):
+                candidates.append((fitted, members))
+                covered.update(members)
     chosen = []
     while remaining:
         def coverage(tile):

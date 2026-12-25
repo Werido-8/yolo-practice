@@ -143,15 +143,27 @@ def class_names(entries=None):
 
 
 def gemini_file(prefix, index, gemini=GEMINI):
+    from .source_exclusions import SourceExclusions
+
     if prefix not in {"01", "02", "03", "04", "06"}:
         raise ValueError("Only gemini folders 01-04 and 06 may be read")
-    folder, = [path for path in gemini.iterdir() if path.is_dir() and path.name.startswith(prefix + "_")]
-    return sorted(path for path in folder.iterdir() if path.suffix.lower() == ".png")[index - 1]
+    exclusions = SourceExclusions()
+    if exclusions.excludes(gemini):
+        raise ValueError("Gemini source directory is excluded")
+    folder, = [path for path in gemini.iterdir()
+               if path.name.startswith(prefix + "_") and not exclusions.excludes(path) and path.is_dir()]
+    source = sorted(path for path in folder.iterdir() if path.suffix.lower() == ".png")[index - 1]
+    if exclusions.excludes(source):
+        raise ValueError("Gemini source file is excluded")
+    return source
 
 
 # ---------------------------------------------------------------- render
 def render(downloads=DOWNLOADS, gemini=GEMINI):
     import pymupdf
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
 
     raw, out = downloads / "raw", downloads / "png"
     url = {source: link for source, _, link, _, _ in DOWNLOAD_ATTEMPTS}
@@ -159,13 +171,15 @@ def render(downloads=DOWNLOADS, gemini=GEMINI):
     for source, title, link, status, note in DOWNLOAD_ATTEMPTS:
         pdf = raw / source / "src.pdf"
         pages, digest = "", ""
-        if status == "downloaded":
+        if status == "downloaded" and not exclusions.excludes(pdf):
             with pymupdf.open(pdf) as doc:
                 pages = doc.page_count
             digest = sha256(pdf)
         sources.append([source, title, link, status, note, pages, digest, DOWNLOAD_FAMILY.get(source, "")])
     for drawing_id, source, page, clip, note in PDF_RENDERS:
         pdf = raw / source / "src.pdf"
+        if exclusions.excludes(pdf):
+            continue
         with pymupdf.open(pdf) as doc:
             pix = doc[page - 1].get_pixmap(dpi=DPI, clip=pymupdf.Rect(*clip), colorspace=pymupdf.csRGB, alpha=False)
             image = cv2.cvtColor(np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3),
@@ -177,6 +191,8 @@ def render(downloads=DOWNLOADS, gemini=GEMINI):
                          sha256(pdf), note])
     for prefix, index, drawing_id, family, rotate, note in GEMINI_PAGES:
         source = gemini_file(prefix, index, gemini)
+        if exclusions.excludes(source):
+            continue
         image = read_image(source)
         if rotate:
             image = cv2.rotate(image, cv2.ROTATE_180)
@@ -269,7 +285,13 @@ def groups(root=ROOT):
 
 # ---------------------------------------------------------------- dedup
 def dedup(root=ROOT):
-    rows = read_csv(root / "source_groups.csv")
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
+    rows = [row for row in read_csv(root / "source_groups.csv")
+            if row.get("split") != "sealed" and not exclusions.excludes(row.get("source"))
+            and not exclusions.excludes(
+                candidate_path(row), row.get("source_sha256"), row.get("png_sha256"), row.get("sha256"))]
     hashes = {row["drawing_id"]: perceptual_hash(cv2.cvtColor(read_image(candidate_path(row)), cv2.COLOR_BGR2GRAY))
               for row in rows}
     family = {row["drawing_id"]: row["family"] for row in rows}
@@ -293,8 +315,15 @@ def dedup(root=ROOT):
 # ---------------------------------------------------------------- freeze
 def freeze(root=ROOT, stage="selection"):
     """'selection' binds the selection and holdout images; 'labels' binds their reference boxes."""
+    from .source_exclusions import SourceExclusions
+
+    exclusions = SourceExclusions()
     rows = [row for row in read_csv(root / "source_groups.csv")
             if row["disposition"] in {"selection", "selection_same_family", "holdout_r7"}]
+    if any(row.get("split") == "sealed" or exclusions.excludes(row.get("source"))
+           or exclusions.excludes(candidate_path(row), row.get("source_sha256"), row.get("png_sha256"))
+           for row in rows):
+        raise ValueError("The R7 freeze lists an excluded source")
     cases = [{"drawing_id": row["drawing_id"], "family": row["family"], "role": row["disposition"],
               "sha256": sha256(candidate_path(row))} for row in rows]
     data = {"purpose": PURPOSE, "selection_families": list(SELECTION_FAMILIES),
